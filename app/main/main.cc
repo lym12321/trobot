@@ -27,8 +27,11 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
         os::task::sleep(10);
         if (bsp_user_key_pressed()) {
             const bsp_usb_config_t usb{.cdc_count = 1, .winusb = false, .disk = logger::prepare_log_disk()};
-            if (bsp_usb_init(&usb) != BSP_STATUS_OK && bsp_led_init() == BSP_STATUS_OK)
-                bsp_led_set(50, 0, 0);
+            const bool usb_ok = bsp_usb_init(&usb) == BSP_STATUS_OK;
+            if (bsp_led_init() == BSP_STATUS_OK) {
+                bsp_led_set(usb_ok ? 0 : 50, 0, usb_ok ? 50 : 0);
+            }
+            bsp_buzzer_flash(4500, 0.2f, 100);
             for (;;) {
                 bsp_usb_poll();
                 bsp_iwdg_refresh();

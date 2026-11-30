@@ -79,6 +79,8 @@ static uint32_t log_start_addr = 0, log_end_addr = 0;
 static uint32_t log_area_start_addr = 0;
 /* initialize OK flag */
 static bool init_ok = false;
+/* A failed writable scan may be recovered only by an explicit clean. */
+static bool writable_open;
 
 #define LOG_SECTOR_COUNT (LOG_AREA_SIZE / EF_ERASE_MIN_SIZE)
 static uint8_t sector_status_cache[LOG_SECTOR_COUNT];
@@ -116,8 +118,8 @@ EfErrCode ef_log_open(bool readonly) {
     /* find the log store start address and end address */
     init_ok = false;
     log_readonly = readonly;
+    writable_open = !readonly;
     result = find_start_and_end_addr(readonly);
-    if (!readonly && result == EF_ENV_INIT_FAILED) result = format_log();
     if (result != EF_NO_ERR) {
         return result;
     }
@@ -505,8 +507,10 @@ static uint32_t get_next_flash_sec_addr(uint32_t cur_addr) {
  * @return result
  */
 EfErrCode ef_log_clean(void) {
-    if (!init_ok || log_readonly) return EF_ENV_INIT_FAILED;
-    return format_log();
+    if (!writable_open) return EF_ENV_INIT_FAILED;
+    const EfErrCode result = format_log();
+    init_ok = result == EF_NO_ERR;
+    return result;
 }
 
 static EfErrCode format_log(void) {

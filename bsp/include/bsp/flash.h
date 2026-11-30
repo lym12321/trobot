@@ -54,6 +54,8 @@ bsp_status_t bsp_flash_log_read(size_t index, void *buf, size_t len);
 /* 在一次加锁期间复制最近的至多 capacity 字节。空日志成功返回 *size = 0。 */
 bsp_status_t bsp_flash_log_tail(void *buf, size_t capacity, size_t *size);
 bsp_status_t bsp_flash_log_write(const void *buf, size_t len);
+/* Explicit recovery for a log area whose sector order could not be recovered.
+ * Call after preserving any data that must be kept. */
 bsp_status_t bsp_flash_log_clean(void);
 size_t bsp_flash_log_used_size(void);
 size_t bsp_flash_log_total_size(void);

@@ -164,11 +164,11 @@ bsp_status_t bsp_flash_log_write(const void *buf, size_t len) {
 }
 
 bsp_status_t bsp_flash_log_clean(void) {
-    if (bsp_sys_in_isr() || log_readonly || log_status != BSP_STATUS_OK) return BSP_STATUS_ERROR;
+    if (bsp_sys_in_isr() || log_readonly || flash_status != BSP_STATUS_OK) return BSP_STATUS_ERROR;
 
     bsp_flash_internal_lock();
     const EfErrCode result = ef_log_clean();
-    if (result != EF_NO_ERR) log_status = BSP_STATUS_ERROR;
+    log_status = result == EF_NO_ERR ? BSP_STATUS_OK : BSP_STATUS_ERROR;
     bsp_flash_internal_unlock();
     return result == EF_NO_ERR ? BSP_STATUS_OK : BSP_STATUS_ERROR;
 }
