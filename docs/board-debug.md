@@ -63,7 +63,9 @@ C 和 C++ 调用者都必须传入配置对象的地址。传入全零配置可�
 
 维护启动直接调用 `bsp_usb_init(&usb)`，只启用 CDC 0 和只读日志盘。即使普通启动的 CDC 端口数设为 0，固件也为维护模式预留一个端口。接入自定义磁盘时，磁盘描述和上下文需在连接和重连期间保持有效，由一个任务周期调用 `bsp_usb_poll()`，每次最多读取一个 512 字节扇区。
 
-仅启用一个 CDC 端口和 WinUSB 时，WinUSB 端点是 OUT `0x05` 和 IN `0x84`。`bsp_usb_winusb_send()` 成功后会借用 4 字节对齐的发送缓冲区。等 `bsp_usb_winusb_tx_busy()` 返回 `false` 后再修改或释放它。主机单独发出 `SET_CONFIGURATION(0)` 后，缓冲区可能仍被占用，直到下次有效配置或总线复位。
+三路 CDC、WinUSB 和日志盘不能同时启用：日志盘的 IN 端点会落在地址 `0x88`，超出该 DWC2 控制器的 0–7 端点范围，初始化会返回错误。三路 CDC 可分别与 WinUSB 或日志盘组合。
+
+仅启用一个 CDC 端口和 WinUSB 时，WinUSB 端点是 OUT `0x05` 和 IN `0x84`。`bsp_usb_winusb_send()` 成功后会借用 4 字节对齐的发送缓冲区。等 `bsp_usb_winusb_tx_busy()` 返回 `false` 后再修改或释放它。USB 挂起、断线或主机取消配置时，固件丢弃待发数据并关闭端点；调用 `bsp_usb_poll()` 的任务确认端点停止后释放缓冲区。板子独立供电时没有 VBUS 感知，所以拔线释放依赖 USB 总线约 3 ms 无活动后产生的挂起事件。
 
 ## 在串口或 USB CDC 上查看告警
 

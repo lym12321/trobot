@@ -86,13 +86,14 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     bsp_buzzer_flash(4500, 0.2f, 75);
 
     // Init Application Tasks
-    // BSP_ASSERT(os::task::static_create(example_task, nullptr, "example_task", 512, os::task::Priority::HIGH));
+    BSP_ASSERT(os::task::static_create(example_task, nullptr, "example_task", 512, os::task::Priority::HIGH));
 
     for (;;) {
         if (hw_failed == 0) {
             bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 3000) / 3000.0f, 1.0f, 0.3f);
         }
         bsp_iwdg_refresh();
+        bsp_usb_poll();
         os::task::sleep(5);
     }
 }

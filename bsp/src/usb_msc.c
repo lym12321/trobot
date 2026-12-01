@@ -119,7 +119,7 @@ static void bulk_in(uint8_t busid, uint8_t ep, uint32_t len) {
 static int request(uint8_t busid, struct usb_setup_packet *setup, uint8_t **data, uint32_t *len) {
     if (setup->wIndex != interface.intf_num || setup->wValue) return -1;
     if (setup->bRequest == MSC_REQUEST_RESET && setup->bmRequestType == 0x21 && !setup->wLength) {
-        return restart_endpoints() && usb_msc_arm() ? 0 : -1;
+        return restart_endpoints() ? 0 : -1;
     }
     if (setup->bRequest == MSC_REQUEST_GET_MAX_LUN && setup->bmRequestType == 0xA1 && setup->wLength == 1)
         return msc_storage_class_interface_request_handler(busid, setup, data, len);
@@ -142,9 +142,11 @@ void usb_msc_attach(const bsp_usb_disk_t *disk, uint8_t out, uint8_t in,
 }
 
 void bsp_usb_poll(void) {
+    usb_poll_endpoints();
+    if (bsp_sys_in_isr() || !usb_device_is_configured(0) || usb_device_is_suspend(0)) return;
     struct usbd_msc_priv *m = &g_usbd_msc[0];
     unsigned long state = bsp_sys_enter_critical();
-    if (m->event != MSC_DATA_IN || !usb_device_is_configured(0) || usb_device_is_suspend(0)) {
+    if (m->event != MSC_DATA_IN) {
         bsp_sys_exit_critical(state);
         return;
     }
