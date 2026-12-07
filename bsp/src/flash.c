@@ -110,7 +110,7 @@ void bsp_flash_read(const char *s, void *buf, size_t len) {
     (void) bsp_flash_read_ex(s, buf, len, &saved_len);
 }
 
-uint8_t bsp_flash_write(const char *s, void *buf, size_t len) {
+uint8_t bsp_flash_write(const char *s, const void *buf, size_t len) {
     return bsp_flash_write_ex(s, buf, len) == BSP_STATUS_OK;
 }
 

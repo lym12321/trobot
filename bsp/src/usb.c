@@ -137,6 +137,8 @@ static void cdc_out_callback(uint8_t busid, uint8_t ep, uint32_t nbytes) {
     if (read_status != 0) {
         const unsigned long state = bsp_sys_enter_critical();
         channel->ready = false;
+        const uint8_t intf = (uint8_t) (2U * index + 1U);
+        if (intf < 8U) retry_mask |= (uint8_t) (1U << intf);
         bsp_sys_exit_critical(state);
     }
     if (nbytes <= USB_PACKET_SIZE && nbytes > 0 && channel->callback != NULL) {
@@ -196,6 +198,8 @@ static void winusb_out_callback(uint8_t busid, uint8_t ep, uint32_t nbytes) {
     if (read_status != 0) {
         const unsigned long state = bsp_sys_enter_critical();
         win_ready = false;
+        const uint8_t intf = (uint8_t) (2U * active.cdc_count);
+        if (intf < 8U) retry_mask |= (uint8_t) (1U << intf);
         bsp_sys_exit_critical(state);
     }
     if (nbytes <= BSP_USB_WINUSB_REQUEST_SIZE && nbytes > 0 && winusb_callback != NULL) {
@@ -599,6 +603,7 @@ uint8_t bsp_usb_cdc_count(void) {
 }
 
 uint32_t bsp_cdc_session(uint8_t index) {
+    if (index >= CDC_CAPACITY) return 0;
     const unsigned long state = bsp_sys_enter_critical();
     const uint32_t session = cdc_channels[index].session;
     bsp_sys_exit_critical(state);
@@ -762,8 +767,8 @@ void usb_poll_endpoints(void) {
     if (!initialized || bsp_sys_in_isr() ||
         (!cleanup_pending && !msc_restart_pending && retry_mask == 0)) return;
 
-    const bool irq_enabled = NVIC_GetEnableIRQ(OTG_HS_IRQn) != 0;
-    if (irq_enabled) NVIC_DisableIRQ(OTG_HS_IRQn);
+    /* Mask both OTG_HS IRQ (priority 5) and preempting tasks touching shared DWC2 registers. */
+    const unsigned long state = bsp_sys_enter_critical();
 
     if (cleanup_pending) {
         if (close_all_endpoints()) {
@@ -802,7 +807,7 @@ void usb_poll_endpoints(void) {
         }
     }
 
-    if (irq_enabled) NVIC_EnableIRQ(OTG_HS_IRQn);
+    bsp_sys_exit_critical(state);
 }
 
 void dwc2_get_user_fifo_config(uint32_t reg_base, struct usb_dwc2_user_fifo_config *config) {

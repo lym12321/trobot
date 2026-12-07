@@ -86,7 +86,7 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     bsp_buzzer_flash(4500, 0.2f, 75);
 
     // Init Application Tasks
-    BSP_ASSERT(os::task::static_create(example_task, nullptr, "example_task", 512, os::task::Priority::HIGH));
+    BSP_ASSERT(os::task::create(example_task, nullptr, "example_task", 512, os::task::Priority::HIGH));
 
     for (;;) {
         if (hw_failed == 0) {

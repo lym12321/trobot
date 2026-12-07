@@ -8,6 +8,7 @@
 #include "ring.h"
 #include "bsp/sys.h"
 #include "bsp/time.h"
+#include "bsp/ram_domain.h"
 
 typedef enum {
     UART_TX_IDLE,
@@ -25,8 +26,8 @@ static bsp_uart_handle_t *const handles[BSP_UART_DEVICE_COUNT] = {
 };
 
 static bsp_frame_ring_t tx_queues[BSP_UART_DEVICE_COUNT];
-static uint8_t tx_buffers[BSP_UART_DEVICE_COUNT][BSP_SERIAL_BUFFER_SIZE];
-static uint8_t rx_buffers[BSP_UART_DEVICE_COUNT][2][BSP_SERIAL_BUFFER_SIZE];
+static BSP_DMA_BUFFER uint8_t tx_buffers[BSP_UART_DEVICE_COUNT][BSP_SERIAL_BUFFER_SIZE];
+static BSP_DMA_BUFFER uint8_t rx_buffers[BSP_UART_DEVICE_COUNT][2][BSP_SERIAL_BUFFER_SIZE];
 static uint8_t rx_active[BSP_UART_DEVICE_COUNT];
 static uart_tx_state_e tx_states[BSP_UART_DEVICE_COUNT];
 static bsp_serial_callback_t callbacks[BSP_UART_DEVICE_COUNT];
@@ -89,7 +90,9 @@ static bsp_status_t uart_vprintf(
 }
 
 bsp_status_t bsp_uart_send(bsp_uart_e device, const uint8_t *data, uint32_t len) {
-    if (!uart_device_valid(device) || data == NULL || len == 0 || len > UINT16_MAX) return BSP_STATUS_ERROR;
+    if (bsp_sys_in_isr() || !uart_device_valid(device) || data == NULL || len == 0 || len > UINT16_MAX) {
+        return BSP_STATUS_ERROR;
+    }
     unsigned long state = bsp_sys_enter_critical();
     if (tx_states[device] != UART_TX_IDLE) {
         stats[device].last_status = BSP_STATUS_BUSY;
@@ -112,6 +115,7 @@ bsp_status_t bsp_uart_send(bsp_uart_e device, const uint8_t *data, uint32_t len)
 
 bsp_status_t bsp_uart_send_async(bsp_uart_e device, const uint8_t *data, uint32_t len) {
     if (!uart_device_valid(device) || data == NULL || len == 0 || len > BSP_UART_BUFFER_SIZE) return BSP_STATUS_ERROR;
+    bsp_ram_domain_init();
     const unsigned long state = bsp_sys_enter_critical();
     bsp_status_t status = BSP_STATUS_OK;
     if (tx_states[device] == UART_TX_IDLE) {
@@ -156,6 +160,7 @@ bsp_status_t bsp_uart_set_callback(bsp_uart_e device, bsp_serial_callback_t call
     if (!uart_device_valid(device) || callback == NULL) return BSP_STATUS_ERROR;
     bsp_uart_handle_t *const handle = handles[device];
     if (handle->hdmarx == NULL) return BSP_STATUS_ERROR;
+    bsp_ram_domain_init();
 
     const unsigned long state = bsp_sys_enter_critical();
     if (callbacks[device] != NULL && (callbacks[device] != callback ||
@@ -176,26 +181,44 @@ bsp_status_t bsp_uart_set_callback(bsp_uart_e device, bsp_serial_callback_t call
 }
 
 bsp_status_t bsp_uart_set_baudrate(bsp_uart_e device, uint32_t baudrate) {
-    if (!uart_device_valid(device) || baudrate == 0) return BSP_STATUS_ERROR;
-    if (callbacks[device] != NULL) return BSP_STATUS_BUSY;
+    if (bsp_sys_in_isr() || !uart_device_valid(device) || baudrate == 0) return BSP_STATUS_ERROR;
 
     const uint32_t started = bsp_time_get_ms();
-    HAL_UART_StateTypeDef state = HAL_UART_GetState(handles[device]);
-    while (state == HAL_UART_STATE_BUSY_TX || state == HAL_UART_STATE_BUSY_RX ||
-           state == HAL_UART_STATE_BUSY_TX_RX) {
-        if (bsp_time_get_ms() - started >= 100U) {
-            const unsigned long lock = bsp_sys_enter_critical();
-            stats[device].last_status = BSP_STATUS_TIMEOUT;
+    for (;;) {
+        const unsigned long lock = bsp_sys_enter_critical();
+        if (callbacks[device] != NULL) {
             bsp_sys_exit_critical(lock);
+            return BSP_STATUS_BUSY;
+        }
+        const HAL_UART_StateTypeDef state = HAL_UART_GetState(handles[device]);
+        const bool busy = tx_states[device] != UART_TX_IDLE ||
+            state == HAL_UART_STATE_BUSY_TX || state == HAL_UART_STATE_BUSY_RX ||
+            state == HAL_UART_STATE_BUSY_TX_RX;
+        if (!busy) {
+            tx_states[device] = UART_TX_BLOCKING;
+            bsp_sys_exit_critical(lock);
+            break;
+        }
+        bsp_sys_exit_critical(lock);
+
+        if (bsp_time_get_ms() - started >= 100U) {
+            const unsigned long err_lock = bsp_sys_enter_critical();
+            stats[device].last_status = BSP_STATUS_TIMEOUT;
+            bsp_sys_exit_critical(err_lock);
             return BSP_STATUS_TIMEOUT;
         }
-        state = HAL_UART_GetState(handles[device]);
         bsp_time_delay(1);
     }
 
+    const uint32_t previous_baudrate = handles[device]->Init.BaudRate;
     handles[device]->Init.BaudRate = baudrate;
     const bsp_status_t status = bsp_status_from_hal(HAL_UART_Init(handles[device]));
+    if (status != BSP_STATUS_OK) {
+        handles[device]->Init.BaudRate = previous_baudrate;
+        (void) HAL_UART_Init(handles[device]);
+    }
     const unsigned long lock = bsp_sys_enter_critical();
+    tx_states[device] = UART_TX_IDLE;
     stats[device].last_status = status;
     bsp_sys_exit_critical(lock);
     return status;
@@ -208,7 +231,9 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *handle, uint16_t length) {
         if (callback == NULL) return;
 
         const uint8_t completed = rx_active[index];
-        (void) uart_start_rx(index, completed ^ 1U);
+        if (uart_start_rx(index, completed ^ 1U) != BSP_STATUS_OK) {
+            (void) HAL_UART_AbortReceive_IT(handle);
+        }
         callback((bsp_serial_t) index, rx_buffers[index][completed], length);
         return;
     }

@@ -19,7 +19,7 @@ extern "C" {
 /**
  * 初始化板载 bmi088
  */
-bsp_status_t bsp_imu_init();
+bsp_status_t bsp_imu_init(void);
 
 /**
  * 读取 bmi088 数据

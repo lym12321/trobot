@@ -33,7 +33,7 @@ bool bsp_user_key_pressed(void);
 /**
  * 喂狗
  */
-void bsp_iwdg_refresh();
+void bsp_iwdg_refresh(void);
 
 #ifdef __cplusplus
 }

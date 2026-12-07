@@ -7,7 +7,7 @@
 #define BMI088_ACCEL_CONGIF_ERROR_SHFITS      0x2
 #define BMI088_ACCEL_CONGIF_ERROR             (1 << BMI088_ACCEL_CONGIF_ERROR_SHFITS)
 #define BMI088_FATAL_ERROR_SHFITS             0x0
-#define BMI088_FATAL_ERROR                    (1 << BMI088_FATAL_ERROR)
+#define BMI088_FATAL_ERROR                    (1 << BMI088_FATAL_ERROR_SHFITS)
 
 #define BMI088_ACC_STATUS                     0x03
 #define BMI088_ACCEL_DRDY_SHFITS              0x7

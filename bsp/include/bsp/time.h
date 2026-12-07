@@ -14,18 +14,18 @@ extern "C" {
  * 获取当前系统时间戳 (ms)
  * @return 当前系统时间戳 (ms)
  */
-uint32_t bsp_time_get_ms();
+uint32_t bsp_time_get_ms(void);
 
 /**
  * ISR-safe system timestamp in milliseconds.
  */
-uint32_t bsp_time_get_ms_isr();
+uint32_t bsp_time_get_ms_isr(void);
 
 /**
  * 获取当前系统时间戳 (us)
  * @return 当前系统时间戳 (us)
  */
-uint64_t bsp_time_get_us();
+uint64_t bsp_time_get_us(void);
 
 /**
  * 系统级阻塞 delay (ms)，内部按 FreeRTOS tick 转换，短延时向上取整

@@ -96,7 +96,17 @@ static void bulk_out(uint8_t busid, uint8_t ep, uint32_t len) {
     if (cmd[0] == SCSI_CMD_MODESENSE10) {
         /* No block descriptors or cached writes. Bit 7 of device-specific parameters is WP. */
         static USB_MEM_ALIGNX uint8_t mode[8] = {0, 6, 0, 0x80};
-        usbd_msc_send_info(0, mode, MIN(GET_BE16(cmd + 7), sizeof(mode)));
+        if (m->cbw.dDataLength == 0U) {
+            usbd_msc_send_csw(0, CSW_STATUS_CMD_PASSED);
+            return;
+        }
+        const uint32_t alloc_len = MIN((uint32_t) GET_BE16(cmd + 7), (uint32_t) sizeof(mode));
+        const uint32_t send_len = MIN(alloc_len, m->cbw.dDataLength);
+        if (send_len == 0U) {
+            usbd_msc_send_csw(0, CSW_STATUS_CMD_PASSED);
+        } else {
+            usbd_msc_send_info(0, mode, (uint8_t) send_len);
+        }
         return;
     }
     if (!SCSI_CBWDecode(busid, sizeof(m->cbw))) {
@@ -110,7 +120,9 @@ static void bulk_in(uint8_t busid, uint8_t ep, uint32_t len) {
         failed_in = false;
         usbd_msc_send_csw(busid, CSW_STATUS_CMD_FAILED);
     } else if (g_usbd_msc[0].stage == MSC_WAIT_CSW) {
-        usb_msc_arm();
+        if (!usb_msc_arm() && restart_endpoints != NULL) {
+            (void) restart_endpoints();
+        }
     } else {
         mass_storage_bulk_in(busid, ep, len);
     }
@@ -143,7 +155,7 @@ void usb_msc_attach(const bsp_usb_disk_t *disk, uint8_t out, uint8_t in,
 
 void bsp_usb_poll(void) {
     usb_poll_endpoints();
-    if (bsp_sys_in_isr() || !usb_device_is_configured(0) || usb_device_is_suspend(0)) return;
+    if (media == NULL || bsp_sys_in_isr() || !usb_device_is_configured(0) || usb_device_is_suspend(0)) return;
     struct usbd_msc_priv *m = &g_usbd_msc[0];
     unsigned long state = bsp_sys_enter_critical();
     if (m->event != MSC_DATA_IN) {

@@ -20,6 +20,9 @@ void bsp_assert_failed(const char *expr, const char *file, int line) __attribute
 #define BSP_ASSERT_MSG(expr, msg) \
     do { if (!(expr)) bsp_assert_failed(#expr, __FILE__, __LINE__); } while (0)
 
+#define BSP_DMA_BUFFER __attribute__((section(".dma_buffer"), aligned(32)))
+#define BSP_DTCM_BSS   __attribute__((section(".dtcm_bss"), aligned(8)))
+
 typedef enum {
     BSP_STATUS_OK = 0,
     BSP_STATUS_ERROR,

@@ -36,7 +36,7 @@ bsp_status_t bsp_flash_log_open_readonly(size_t *size);
 bool bsp_flash_log_confirm_end(size_t used, size_t extra);
 
 void bsp_flash_read(const char *s, void *buf, size_t len);
-uint8_t bsp_flash_write(const char *s, void *buf, size_t len);
+uint8_t bsp_flash_write(const char *s, const void *buf, size_t len);
 
 /**
  * 复制至多 len 字节并报告完整保存长度。键不存在时返回 BSP_STATUS_NOT_FOUND。

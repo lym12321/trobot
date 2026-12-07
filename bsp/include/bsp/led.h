@@ -2,6 +2,8 @@
 // Created by fish on 2025/9/26.
 //
 
+#pragma once
+
 #include "bsp/def.h"
 
 #ifdef __cplusplus
@@ -11,7 +13,7 @@ extern "C" {
 /**
  *  初始化板载 ws2812
  */
-bsp_status_t bsp_led_init();
+bsp_status_t bsp_led_init(void);
 
 /**
  * 设置板载 ws2812 颜色 (rgb)

@@ -240,6 +240,24 @@ SECTIONS
     . = ALIGN(8);
   } >DTCMRAM
 
+  .dtcm_bss (NOLOAD) : ALIGN(8)
+  {
+    _sdtcm_bss = .;
+    *(.dtcm_bss)
+    *(.dtcm_bss*)
+    . = ALIGN(8);
+    _edtcm_bss = .;
+  } >DTCMRAM
+
+  .dma_buffer (NOLOAD) : ALIGN(32)
+  {
+    _sdma_buf = .;
+    *(.dma_buffer)
+    *(.dma_buffer*)
+    . = ALIGN(32);
+    _edma_buf = .;
+  } >RAM_D2
+
   /* Remove information from the standard libraries */
   /DISCARD/ :
   {

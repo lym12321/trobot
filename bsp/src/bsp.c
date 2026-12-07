@@ -17,6 +17,7 @@
 #include "bsp/adc.h"
 
 #include "segger/trace.h"
+#include "bsp/ram_domain.h"
 
 void bsp_iwdg_refresh() {
     HAL_IWDG_Refresh(&hiwdg1);
@@ -46,6 +47,7 @@ bool bsp_user_key_pressed(void) {
 }
 
 uint32_t bsp_hw_init(const bsp_usb_config_t *usb) {
+    bsp_ram_domain_init();
     bsp_segger_trace_init();
 
     uint32_t failed = 0;

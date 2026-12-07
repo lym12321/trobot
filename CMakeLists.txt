@@ -44,6 +44,23 @@ add_executable(${CMAKE_PROJECT_NAME})
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
+set(_TROBOT_LD "${CMAKE_CURRENT_SOURCE_DIR}/STM32H723XG_FLASH.ld")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_TROBOT_LD}")
+if(NOT EXISTS "${_TROBOT_LD}")
+    message(FATAL_ERROR "Missing linker script: ${_TROBOT_LD}. Restore it with: git checkout -- STM32H723XG_FLASH.ld")
+endif()
+file(READ "${_TROBOT_LD}" _TROBOT_LD_CONTENT)
+if(NOT _TROBOT_LD_CONTENT MATCHES ">RAM_D1"
+   OR NOT _TROBOT_LD_CONTENT MATCHES "\\.dtcm_bss"
+   OR NOT _TROBOT_LD_CONTENT MATCHES "\\.dma_buffer")
+    message(FATAL_ERROR
+        "STM32H723XG_FLASH.ld was overwritten by STM32CubeMX (missing RAM_D1 / .dtcm_bss / .dma_buffer). "
+        "Restore it with: git checkout -- STM32H723XG_FLASH.ld"
+    )
+endif()
+unset(_TROBOT_LD_CONTENT)
+unset(_TROBOT_LD)
+
 # INS 启动诊断使用 newlib-nano 的浮点输出。
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,-u,_printf_float

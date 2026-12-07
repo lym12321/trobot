@@ -148,7 +148,7 @@ static uint8_t code2len(uint32_t l) {
     return UINT8_MAX;
 }
 
-void bsp_can_callback_sol(bsp_can_e device, uint32_t fifo) {
+static void bsp_can_callback_sol(bsp_can_e device, uint32_t fifo) {
     FDCAN_RxHeaderTypeDef header;
     uint8_t buf[BSP_CAN_BUFFER_SIZE];
     while (HAL_FDCAN_GetRxFifoFillLevel(handle[device], fifo)) {
@@ -195,9 +195,13 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *device, uint32_t itflags
         else if (device->Instance == FDCAN2) index = E_CAN_2;
         else if (device->Instance == FDCAN3) index = E_CAN_3;
         else return;
-        stats[index].bus_off_count++;
-        stats[index].last_status = BSP_STATUS_OFFLINE;
-        CLEAR_BIT(device->Instance->CCCR, FDCAN_CCCR_INIT);
+        if ((device->Instance->PSR & FDCAN_PSR_BO) != 0U) {
+            stats[index].bus_off_count++;
+            stats[index].last_status = BSP_STATUS_OFFLINE;
+            CLEAR_BIT(device->Instance->CCCR, FDCAN_CCCR_INIT);
+        } else {
+            stats[index].last_status = BSP_STATUS_OK;
+        }
     }
 }
 
