@@ -229,6 +229,15 @@ SECTIONS
   PROVIDE( __bss_start = __tbss_start );
   PROVIDE( __bss_size = __bss_end - __bss_start );
 
+  .dtcm_bss (NOLOAD) : ALIGN(8)
+  {
+    _sdtcm_bss = .;
+    *(.dtcm_bss)
+    *(.dtcm_bss*)
+    . = ALIGN(8);
+    _edtcm_bss = .;
+  } >DTCMRAM
+
   /* User_heap_stack section, used to check that there is enough RAM left */
   ._user_heap_stack (NOLOAD) :
   {
@@ -240,14 +249,7 @@ SECTIONS
     . = ALIGN(8);
   } >DTCMRAM
 
-  .dtcm_bss (NOLOAD) : ALIGN(8)
-  {
-    _sdtcm_bss = .;
-    *(.dtcm_bss)
-    *(.dtcm_bss*)
-    . = ALIGN(8);
-    _edtcm_bss = .;
-  } >DTCMRAM
+  ASSERT(_edtcm_bss <= _end, "newlib heap overlaps .dtcm_bss")
 
   .dma_buffer (NOLOAD) : ALIGN(32)
   {

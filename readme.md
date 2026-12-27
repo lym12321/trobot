@@ -11,7 +11,7 @@ git clone --branch dev --recurse-submodules https://github.com/lym12321/trobot.g
 cd trobot
 ```
 
-在 STM32CubeMX 中打开 `trobot.ioc`，执行 **Generate Code**。生成后检查链接脚本 `STM32H723XG_FLASH.ld`，保留项目的内存布局。
+在 STM32CubeMX 中打开 `trobot.ioc`，执行 **Generate Code**，然后直接构建。工程使用 `config/STM32H723XG_FLASH.ld`，CubeMX 在根目录生成的脚本可留在原处。
 
 ```sh
 cmake --preset Debug
@@ -32,14 +32,14 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 
 - `app/` 实现机器人行为，在 `app/main/main.cc` 的 `app_entrance()` 中创建应用任务。
 - `components/` 提供可复用的驱动和算法，各组件导出 `components::<name>` CMake 目标。
-- `config/` 保存 ST-Link、CMSIS-DAP 的 OpenOCD 配置。
+- `config/` 保存链接脚本和 ST-Link、CMSIS-DAP 的 OpenOCD 配置。
 - `bsp/` 封装板载外设，提供 `bsp_*` C 接口。
 
 <img src="assets/architecture.png" width="640" alt="trobot 分层架构">
 
 ## 可选组件
 
-CMSIS-DSP 和 RoboMaster 裁判系统通信组件可分别安装。
+CMake 自动发现 `components/` 下的组件，并将导出 `components::<目录名>` 目标的组件链接到应用。安装可选组件后，重新配置 CMake 即可使用。
 
 ```sh
 git submodule add -f https://github.com/lym12321/tr_comp_cmsis_dsp.git components/cmsis-dsp

@@ -44,22 +44,19 @@ add_executable(${CMAKE_PROJECT_NAME})
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
-set(_TROBOT_LD "${CMAKE_CURRENT_SOURCE_DIR}/STM32H723XG_FLASH.ld")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_TROBOT_LD}")
-if(NOT EXISTS "${_TROBOT_LD}")
-    message(FATAL_ERROR "Missing linker script: ${_TROBOT_LD}. Restore it with: git checkout -- STM32H723XG_FLASH.ld")
+# CubeMX has emitted both spellings across toolchain versions.
+set(_TROBOT_LD "${CMAKE_CURRENT_SOURCE_DIR}/config/STM32H723XG_FLASH.ld")
+foreach(_generated IN ITEMS STM32H723XG_FLASH.ld STM32H723xG_flash.ld)
+    string(REPLACE "${CMAKE_SOURCE_DIR}/${_generated}" "${_TROBOT_LD}"
+        CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
+endforeach()
+string(REGEX MATCHALL "(^|[ \t])-T" _scripts "${CMAKE_EXE_LINKER_FLAGS}")
+list(LENGTH _scripts _script_count)
+string(FIND "${CMAKE_EXE_LINKER_FLAGS}" "-T \"${_TROBOT_LD}\"" _ld_index)
+if(NOT _script_count EQUAL 1 OR _ld_index EQUAL -1)
+    message(FATAL_ERROR "Unexpected CubeMX linker flags")
 endif()
-file(READ "${_TROBOT_LD}" _TROBOT_LD_CONTENT)
-if(NOT _TROBOT_LD_CONTENT MATCHES ">RAM_D1"
-   OR NOT _TROBOT_LD_CONTENT MATCHES "\\.dtcm_bss"
-   OR NOT _TROBOT_LD_CONTENT MATCHES "\\.dma_buffer")
-    message(FATAL_ERROR
-        "STM32H723XG_FLASH.ld was overwritten by STM32CubeMX (missing RAM_D1 / .dtcm_bss / .dma_buffer). "
-        "Restore it with: git checkout -- STM32H723XG_FLASH.ld"
-    )
-endif()
-unset(_TROBOT_LD_CONTENT)
-unset(_TROBOT_LD)
+set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${_TROBOT_LD}")
 
 # INS 启动诊断使用 newlib-nano 的浮点输出。
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE

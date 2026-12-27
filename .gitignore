@@ -13,9 +13,13 @@ USB_DEVICE
 !bsp/usb_device
 CMakePresets.json
 startup_stm32h723xx.s
+/STM32H723XG_FLASH.ld
+/STM32H723xG_flash.ld
 SystemView.SVPrj
 docs/research/
 
 components/*
 !components/CMakeLists.txt
 !components/display/
+
+tmp
