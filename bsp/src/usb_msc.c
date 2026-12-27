@@ -139,6 +139,8 @@ static void bulk_in(uint8_t busid, uint8_t ep, uint32_t len) {
 static int request(uint8_t busid, struct usb_setup_packet *setup, uint8_t **data, uint32_t *len) {
     if (setup->wIndex != interface.intf_num || setup->wValue) return -1;
     if (setup->bRequest == MSC_REQUEST_RESET && setup->bmRequestType == 0x21 && !setup->wLength) {
+        /* An armed OUT endpoint is already waiting for the next CBW (BOT 3.1). */
+        if (armed) return 0;
         return restart_endpoints() ? 0 : -1;
     }
     if (setup->bRequest == MSC_REQUEST_GET_MAX_LUN && setup->bmRequestType == 0xA1 && setup->wLength == 1)
