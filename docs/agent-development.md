@@ -43,8 +43,9 @@ The following is a representative layout after a recursive clone and code genera
 |-- AGENTS.md
 |-- CMakeLists.txt                Framework-maintained top-level build integration
 |-- CMakePresets.json             CubeMX-generated CMake presets
-|-- daplink.cfg                   Framework OpenOCD configuration
-|-- stlink.cfg                    Framework OpenOCD configuration
+|-- config/                       Board configuration maintained by the framework
+|   |-- daplink.cfg               CMSIS-DAP OpenOCD configuration
+|   `-- stlink.cfg                ST-Link OpenOCD configuration
 |-- readme.md
 |-- startup_stm32h723xx.s          CubeMX-provided startup code
 |-- STM32H723XG_FLASH.ld           Tracked framework linker script; may be overwritten

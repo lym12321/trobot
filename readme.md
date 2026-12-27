@@ -20,10 +20,10 @@ cmake --build --preset Debug
 
 调试固件输出至 `build/Debug/trobot.elf`。优化构建使用 `Release` 预设。
 
-连接 ST-Link 后，通过 OpenOCD 烧录并校验固件。
+连接 ST-Link 后，用 OpenOCD 烧录 Debug 固件。使用 DAPLink 时，将配置文件换成 `config/daplink.cfg`。两种配置都会在烧录后自动校验。
 
 ```sh
-cmake --build --preset Debug --target flash_and_verify
+openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 ```
 
 串口终端、GDB 调试及板载日志导出见[板上调试指南](docs/board-debug.md)。
@@ -32,6 +32,7 @@ cmake --build --preset Debug --target flash_and_verify
 
 - `app/` 实现机器人行为，在 `app/main/main.cc` 的 `app_entrance()` 中创建应用任务。
 - `components/` 提供可复用的驱动和算法，各组件导出 `components::<name>` CMake 目标。
+- `config/` 保存 ST-Link、CMSIS-DAP 的 OpenOCD 配置。
 - `bsp/` 封装板载外设，提供 `bsp_*` C 接口。
 
 <img src="assets/architecture.png" width="640" alt="trobot 分层架构">

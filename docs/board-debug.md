@@ -2,17 +2,19 @@
 
 ## 烧录固件或连接 GDB
 
-接好 ST-Link，在仓库根目录运行以下命令，烧录并校验 Debug 固件。
+在仓库根目录构建 Debug 固件，再按探针选择一条烧录命令。看到 `Verified OK` 表示校验通过。
 
 ```sh
-cmake --build --preset Debug --target flash_and_verify
+cmake --build --preset Debug
+openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"   # ST-Link
+openocd -f config/daplink.cfg -c "program build/Debug/trobot.elf reset exit"  # DAPLink 或 CMSIS-DAP
 ```
 
 调试板上已有的固件时，先确认 `build/Debug/trobot.elf` 与板上版本一致。按实际探针启动 OpenOCD，两个命令选一个。
 
 ```sh
-openocd -f stlink.cfg     # ST-Link
-openocd -f daplink.cfg    # DAPLink 或 CMSIS-DAP
+openocd -f config/stlink.cfg     # ST-Link
+openocd -f config/daplink.cfg    # DAPLink 或 CMSIS-DAP
 ```
 
 在另一个终端运行 `arm-none-eabi-gdb build/Debug/trobot.elf`。以下 GDB 命令会在复位后停到应用入口。

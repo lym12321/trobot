@@ -22,12 +22,11 @@ Do not apply project-wide naming, formatting, or cleanup rules to generated or t
 - `cmake --preset Debug`: configure the Ninja Debug build with `cmake/gcc-arm-none-eabi.cmake`.
 - `cmake --build --preset Debug`: build firmware; `app` uses `-Werror`.
 - `cmake --build --preset Release`: build the optimized preset.
-- `cmake --build --preset Debug --target flash_and_verify`: flash and verify through OpenOCD using `stlink.cfg`.
 
 ### OpenOCD GDB Debugging
 
-- Before starting OpenOCD, confirm whether the connected debug probe is DAPLink/CMSIS-DAP or ST-Link; do not infer the probe type from prior sessions or the default flash target.
-- Start the GDB server from the repository root with `openocd -f daplink.cfg` for DAPLink/CMSIS-DAP, or `openocd -f stlink.cfg` for ST-Link.
+- Before starting OpenOCD, confirm whether the connected debug probe is DAPLink/CMSIS-DAP or ST-Link; do not infer the probe type from prior sessions or example commands.
+- Start the GDB server from the repository root with `openocd -f config/daplink.cfg` for DAPLink/CMSIS-DAP, or `openocd -f config/stlink.cfg` for ST-Link.
 - In another terminal, run `arm-none-eabi-gdb build/Debug/trobot.elf`, then connect with `target extended-remote localhost:3333`.
 - Use `monitor reset halt` to reproduce initialization paths, set breakpoints, and run `continue`. When leaving a halted session, run `monitor resume` followed by `detach` so the target keeps running.
 - Ensure the ELF matches the firmware on the target. Starting a debug session does not authorize `load`, `monitor program`, or any flash operation; those require an explicit user request.
