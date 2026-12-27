@@ -11,28 +11,155 @@ extern OSPI_HandleTypeDef hospi2;
 
 static void ospi_recover(void)
 {
-    if (hospi2.State != HAL_OSPI_STATE_READY &&
-        hospi2.State != HAL_OSPI_STATE_RESET &&
-        hospi2.State != HAL_OSPI_STATE_ERROR)
+    /* HAL_OSPI_Abort skips the ERROR state set by a polling timeout. */
+    if (__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_BUSY))
     {
-        (void) HAL_OSPI_Abort(&hospi2);
+        __DSB();
+        SET_BIT(hospi2.Instance->CR, OCTOSPI_CR_ABORT);
+        const uint32_t start = HAL_GetTick();
+        while (__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_BUSY) &&
+               HAL_GetTick() - start < W25Q_IO_TIMEOUT_MS)
+        {
+        }
     }
-    if (hospi2.State == HAL_OSPI_STATE_READY)
+    if (!__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_BUSY) && (hospi2.Instance->CR & OCTOSPI_CR_EN))
     {
+        __HAL_OSPI_CLEAR_FLAG(&hospi2, HAL_OSPI_FLAG_TC | HAL_OSPI_FLAG_SM | HAL_OSPI_FLAG_TE | HAL_OSPI_FLAG_TO);
+        hospi2.State = HAL_OSPI_STATE_READY;
         return;
     }
 
-    (void) HAL_OSPI_DeInit(&hospi2);
+    __HAL_RCC_OSPI2_FORCE_RESET();
+    __HAL_RCC_OSPI2_RELEASE_RESET();
+    /* HAL_OSPI_Init restores a 5 s timeout. Only enter it with the reset peripheral idle. */
+    if (__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_BUSY))
+    {
+        hospi2.State = HAL_OSPI_STATE_ERROR;
+        return;
+    }
+
+    __HAL_OSPI_RESET_HANDLE_STATE(&hospi2);
     if (HAL_OSPI_Init(&hospi2) != HAL_OK)
     {
-        return;
+        hospi2.State = HAL_OSPI_STATE_ERROR;
+    }
+}
+
+static bool ospi_wait_flag(uint32_t flag, FlagStatus state, uint32_t start)
+{
+    while (__HAL_OSPI_GET_FLAG(&hospi2, flag) != state)
+    {
+        /* A preemption between the status and tick reads can outlast the timeout. */
+        if (HAL_GetTick() - start > W25Q_IO_TIMEOUT_MS)
+        {
+            return __HAL_OSPI_GET_FLAG(&hospi2, flag) == state &&
+                   !__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_TE);
+        }
+    }
+    return true;
+}
+
+static bool ospi_command(OSPI_RegularCmdTypeDef *cmd)
+{
+    const uint32_t start = HAL_GetTick();
+    if (hospi2.State != HAL_OSPI_STATE_READY || !ospi_wait_flag(HAL_OSPI_FLAG_BUSY, RESET, start))
+    {
+        return false;
     }
 
-    OSPIM_CfgTypeDef cfg = {0};
-    cfg.ClkPort = 1;
-    cfg.NCSPort = 1;
-    cfg.IOLowPort = HAL_OSPIM_IOPORT_1_LOW;
-    (void) HAL_OSPIM_Config(&hospi2, &cfg, W25Q_IO_TIMEOUT_MS);
+    __HAL_OSPI_CLEAR_FLAG(&hospi2, HAL_OSPI_FLAG_TC | HAL_OSPI_FLAG_TE | HAL_OSPI_FLAG_SM);
+    if (cmd->DataMode != HAL_OSPI_DATA_NONE)
+    {
+        return HAL_OSPI_Command(&hospi2, cmd, W25Q_IO_TIMEOUT_MS) == HAL_OK;
+    }
+
+    /* HAL_OSPI_Command clears TC even on timeout. Issue the W25Q64 instruction only once. */
+    hospi2.ErrorCode = HAL_OSPI_ERROR_NONE;
+    OCTOSPI_TypeDef *ospi = hospi2.Instance;
+    CLEAR_BIT(ospi->CR, OCTOSPI_CR_FMODE);
+    CLEAR_BIT(ospi->TCR, OCTOSPI_TCR_DCYC);
+    ospi->CCR = cmd->InstructionMode | cmd->AddressMode | cmd->AddressSize;
+    ospi->IR = cmd->Instruction;
+    if (cmd->AddressMode != HAL_OSPI_ADDRESS_NONE)
+    {
+        ospi->AR = cmd->Address;
+    }
+    if (!ospi_wait_flag(HAL_OSPI_FLAG_TC, SET, start))
+    {
+        return false;
+    }
+    __HAL_OSPI_CLEAR_FLAG(&hospi2, HAL_OSPI_FLAG_TC);
+    return true;
+}
+
+static bool ospi_transfer(OSPI_RegularCmdTypeDef *cmd, uint8_t *buf, bool read)
+{
+    if (!ospi_command(cmd))
+    {
+        return false;
+    }
+
+    const HAL_StatusTypeDef status = read ? HAL_OSPI_Receive(&hospi2, buf, W25Q_IO_TIMEOUT_MS)
+                                          : HAL_OSPI_Transmit(&hospi2, buf, W25Q_IO_TIMEOUT_MS);
+    if (status == HAL_OK)
+    {
+        return true;
+    }
+    if (hospi2.ErrorCode != HAL_OSPI_ERROR_TIMEOUT || __HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_TE))
+    {
+        return false;
+    }
+
+    /* Resume at HAL's cursor only if the original wait has completed. */
+    const uint32_t flags = read ? HAL_OSPI_FLAG_FT | HAL_OSPI_FLAG_TC : HAL_OSPI_FLAG_FT;
+    if (!__HAL_OSPI_GET_FLAG(&hospi2, hospi2.XferCount ? flags : HAL_OSPI_FLAG_TC))
+    {
+        return false;
+    }
+
+    /* Bound all remaining FIFO waits together, including the final TC. */
+    const uint32_t start = HAL_GetTick();
+    while (hospi2.XferCount != 0U)
+    {
+        if (!ospi_wait_flag(flags, SET, start))
+        {
+            return false;
+        }
+        if (read)
+        {
+            *hospi2.pBuffPtr++ = *(__IO uint8_t *)&hospi2.Instance->DR;
+        }
+        else
+        {
+            *(__IO uint8_t *)&hospi2.Instance->DR = *hospi2.pBuffPtr++;
+        }
+        --hospi2.XferCount;
+    }
+    if (!ospi_wait_flag(HAL_OSPI_FLAG_TC, SET, start) || __HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_TE))
+    {
+        return false;
+    }
+    __HAL_OSPI_CLEAR_FLAG(&hospi2, HAL_OSPI_FLAG_TC);
+    hospi2.ErrorCode = HAL_OSPI_ERROR_NONE;
+    hospi2.State = HAL_OSPI_STATE_READY;
+    return true;
+}
+
+static bool ospi_poll(const OSPI_AutoPollingTypeDef *cfg, uint32_t timeout_ms)
+{
+    if (HAL_OSPI_AutoPolling(&hospi2, cfg, timeout_ms) == HAL_OK)
+    {
+        return true;
+    }
+    if (hospi2.ErrorCode != HAL_OSPI_ERROR_TIMEOUT || !__HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_SM) ||
+        __HAL_OSPI_GET_FLAG(&hospi2, HAL_OSPI_FLAG_TE))
+    {
+        return false;
+    }
+    __HAL_OSPI_CLEAR_FLAG(&hospi2, HAL_OSPI_FLAG_SM);
+    hospi2.ErrorCode = HAL_OSPI_ERROR_NONE;
+    hospi2.State = HAL_OSPI_STATE_READY;
+    return true;
 }
 
 static int8_t ospi_read_status_reg(uint8_t cmd, uint8_t *value)
@@ -54,8 +181,7 @@ static int8_t ospi_read_status_reg(uint8_t cmd, uint8_t *value)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK ||
-        HAL_OSPI_Receive(&hospi2, value, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_transfer(&sCommand, value, true))
     {
         ospi_recover();
         return W25Qxx_ERROR_AUTOPOLLING;
@@ -105,7 +231,7 @@ static int8_t ospi_wait_ready(uint32_t timeout_ms, bool yield_wait)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_AUTOPOLLING;
@@ -117,7 +243,7 @@ static int8_t ospi_wait_ready(uint32_t timeout_ms, bool yield_wait)
     sConfig.AutomaticStop = HAL_OSPI_AUTOMATIC_STOP_ENABLE;
     sConfig.Mask = W25Qxx_Status_REG1_BUSY;
 
-    if (HAL_OSPI_AutoPolling(&hospi2, &sConfig, timeout_ms) != HAL_OK)
+    if (!ospi_poll(&sConfig, timeout_ms))
     {
         ospi_recover();
         return W25Qxx_ERROR_AUTOPOLLING;
@@ -144,7 +270,7 @@ static int8_t ospi_reset_device(void)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_INIT;
@@ -152,14 +278,14 @@ static int8_t ospi_reset_device(void)
 
     sCommand.InstructionMode = HAL_OSPI_INSTRUCTION_1_LINE;
     sCommand.Instruction = W25Qxx_CMD_EnableReset;
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_INIT;
     }
 
     sCommand.Instruction = W25Qxx_CMD_ResetDevice;
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_INIT;
@@ -189,7 +315,7 @@ int8_t OSPI_W25Qxx_WriteEnable(void)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_WriteEnable;
@@ -199,7 +325,7 @@ int8_t OSPI_W25Qxx_WriteEnable(void)
     sCommand.DataMode = HAL_OSPI_DATA_1_LINE;
     sCommand.NbData = 1;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_WriteEnable;
@@ -211,7 +337,7 @@ int8_t OSPI_W25Qxx_WriteEnable(void)
     sConfig.AutomaticStop = HAL_OSPI_AUTOMATIC_STOP_ENABLE;
     sConfig.Mask = W25Qxx_Status_REG1_WEL;
 
-    if (HAL_OSPI_AutoPolling(&hospi2, &sConfig, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_poll(&sConfig, W25Q_IO_TIMEOUT_MS))
     {
         ospi_recover();
         return W25Qxx_ERROR_AUTOPOLLING;
@@ -253,8 +379,7 @@ static int8_t ospi_ensure_quad_enable(void)
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
     sr2 |= W25Qxx_Status_REG2_QE;
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK ||
-        HAL_OSPI_Transmit(&hospi2, &sr2, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_transfer(&sCommand, &sr2, false))
     {
         ospi_recover();
         return W25Qxx_ERROR_INIT;
@@ -307,8 +432,7 @@ uint32_t OSPI_W25Qxx_ReadID(void)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK ||
-        HAL_OSPI_Receive(&hospi2, rx_buf, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_transfer(&sCommand, rx_buf, true))
     {
         ospi_recover();
         return 0;
@@ -340,7 +464,7 @@ int8_t OSPI_W25Qxx_MemoryMappedMode(void)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_TRANSMIT;
@@ -387,7 +511,7 @@ static int8_t ospi_erase_region(uint8_t cmd, uint32_t addr, uint32_t align, uint
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_Erase;
@@ -433,7 +557,7 @@ int8_t OSPI_W25Qxx_ChipErase(void)
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_command(&sCommand))
     {
         ospi_recover();
         return W25Qxx_ERROR_Erase;
@@ -475,8 +599,7 @@ int8_t OSPI_W25Qxx_WritePage(uint8_t *pBuffer, uint32_t WriteAddr, uint16_t NumB
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK ||
-        HAL_OSPI_Transmit(&hospi2, pBuffer, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_transfer(&sCommand, pBuffer, false))
     {
         ospi_recover();
         return W25Qxx_ERROR_TRANSMIT;
@@ -547,8 +670,7 @@ int8_t OSPI_W25Qxx_ReadBuffer(uint8_t *pBuffer, uint32_t ReadAddr, uint32_t NumB
     sCommand.DQSMode = HAL_OSPI_DQS_DISABLE;
     sCommand.SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (HAL_OSPI_Command(&hospi2, &sCommand, W25Q_IO_TIMEOUT_MS) != HAL_OK ||
-        HAL_OSPI_Receive(&hospi2, pBuffer, W25Q_IO_TIMEOUT_MS) != HAL_OK)
+    if (!ospi_transfer(&sCommand, pBuffer, true))
     {
         ospi_recover();
         return W25Qxx_ERROR_TRANSMIT;

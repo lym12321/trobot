@@ -26,6 +26,11 @@ list(APPEND SOURCES
     "${CHERRYUSB_DIR}/port/dwc2/usb_glue_st.c"
 )
 
+# Route EP0 CLEAR_FEATURE through the BSP before the driver clears a BOT halt.
+set_source_files_properties("${CHERRYUSB_DIR}/core/usbd_core.c" PROPERTIES
+    COMPILE_DEFINITIONS usbd_ep_clear_stall=usb_clear_halt
+)
+
 add_library(bsp STATIC ${SOURCES})
 target_include_directories(bsp
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

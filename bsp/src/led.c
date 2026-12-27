@@ -5,6 +5,7 @@
 #include "bsp/led.h"
 #include "bsp/ram_domain.h"
 
+#include <stdbool.h>
 #include "math.h"
 #include "tim.h"
 
@@ -12,16 +13,21 @@
 #define WS2812_LOW  84
 
 static BSP_DMA_BUFFER uint16_t buf[24+48];
+static bool ready;
 
 bsp_status_t bsp_led_init() {
     bsp_ram_domain_init();
     for (uint8_t i = 0; i < 24+48; i++) buf[i] = 0;
     HAL_StatusTypeDef hal = HAL_TIMEx_PWMN_Start_DMA(&htim8, TIM_CHANNEL_1, (uint32_t *) buf, 24+48);
-    if (hal == HAL_OK) __HAL_DMA_DISABLE_IT(htim8.hdma[TIM_DMA_ID_CC1], DMA_IT_HT | DMA_IT_TC);
+    if (hal == HAL_OK) {
+        __HAL_DMA_DISABLE_IT(htim8.hdma[TIM_DMA_ID_CC1], DMA_IT_HT | DMA_IT_TC);
+        ready = true;
+    }
     return bsp_status_from_hal(hal);
 }
 
 void bsp_led_set(uint8_t r, uint8_t g, uint8_t b) {
+    if (!ready) return;
     for (uint8_t i = 0; i < 8; i++) {
         buf[7 - i]  = ((g >> i) & 1) ? WS2812_HIGH : WS2812_LOW;
         buf[15 - i] = ((r >> i) & 1) ? WS2812_HIGH : WS2812_LOW;

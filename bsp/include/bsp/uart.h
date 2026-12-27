@@ -44,14 +44,17 @@ bsp_status_t bsp_uart_printf(bsp_uart_e device, const char *fmt, ...);
 bsp_status_t bsp_uart_printf_async(bsp_uart_e device, const char *fmt, ...);
 
 /**
- * 设置串口接收回调
+ * 在普通任务的临界区外注册接收回调。首次启动恢复定时器时可能等待命令入队。
+ * 注册成功后，若中断中重挂接收失败，BSP 每 5 ms 重试，恢复期间可能丢帧。
  * @param device 串口外设枚举类
  * @param func 回调函数
  */
 bsp_status_t bsp_uart_set_callback(bsp_uart_e device, bsp_uart_callback_t func);
 
 /**
- * 设置串口波特率, 尽量只在初始化时调用
+ * 尽量只在初始化时设置波特率。已注册接收回调或正在重配时返回 BUSY。
+ * 重配期间同口发送和注册回调返回 BUSY。失败后若恢复原波特率，返回首次错误。
+ * 若回滚也失败，本次调用及后续同口发送和注册均返回 OFFLINE，可重新设置波特率恢复。
  * @param device 串口外设枚举类
  * @param baudrate 波特率
  */

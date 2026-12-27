@@ -18,6 +18,38 @@
 
 #include "segger/trace.h"
 #include "bsp/ram_domain.h"
+#include "bsp/recovery.h"
+#include "bsp/sys.h"
+#include "timers.h"
+
+static void recover(TimerHandle_t timer) {
+    (void) timer;
+    uart_retry_rx();
+    usb_poll_endpoints(true);
+}
+
+bsp_status_t bsp_recovery_init(void) {
+    static StaticTimer_t storage;
+    static enum { STOPPED, STARTING, STARTED } state;
+
+    if (bsp_sys_in_isr()) return BSP_STATUS_ERROR;
+    unsigned long lock = bsp_sys_enter_critical();
+    if (state != STOPPED) {
+        const bsp_status_t status = state == STARTED ? BSP_STATUS_OK : BSP_STATUS_BUSY;
+        bsp_sys_exit_critical(lock);
+        return status;
+    }
+    state = STARTING;
+    bsp_sys_exit_critical(lock);
+
+    /* The timer task must be able to drain a full command queue. */
+    TimerHandle_t timer = xTimerCreateStatic("bsp", pdMS_TO_TICKS(5), pdTRUE, NULL, recover, &storage);
+    const bool started = timer != NULL && xTimerStart(timer, portMAX_DELAY) == pdPASS;
+    lock = bsp_sys_enter_critical();
+    state = started ? STARTED : STOPPED;
+    bsp_sys_exit_critical(lock);
+    return started ? BSP_STATUS_OK : BSP_STATUS_ERROR;
+}
 
 void bsp_iwdg_refresh() {
     HAL_IWDG_Refresh(&hiwdg1);

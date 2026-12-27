@@ -36,7 +36,8 @@ extern "C" {
 /* RX runs in the port ISR. Use bounded, non-blocking work. Data expires on return. */
 typedef void (*bsp_serial_callback_t)(bsp_serial_t port, const uint8_t *data, size_t len);
 
-/* OK copies the entire frame. BUSY drops this submission, OFFLINE means CDC is unavailable.
+/* OK copies the entire frame. BUSY drops this submission.
+ * OFFLINE means CDC is unavailable or UART baud rate rollback failed.
  * A peripheral fault or USB suspend discards pending output. */
 bsp_status_t bsp_serial_send_async(bsp_serial_t port, const uint8_t *data, size_t len);
 /* Register one RX owner per port during initialization. CDC registration can precede enumeration. */

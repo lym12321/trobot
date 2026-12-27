@@ -4,13 +4,17 @@
 
 #include "bsp/imu.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "bsp/spi.h"
 #include "bsp/time.h"
+#include "bsp/sys.h"
+#include "bsp/ram_domain.h"
 #include "bsp/bmi088_reg.h"
 
 #include "gpio.h"
+#include "task.h"
 
 #define SPI_PORT hspi2
 
@@ -51,11 +55,131 @@ const float g = 9.80665f;
 #define BMI088_TEMP_FACTOR 0.125f
 #define BMI088_TEMP_OFFSET 23.0f
 #define BMI088_TEMP_READ_DIV 100U
+#define SPI_TIMEOUT_MS 3U
 
-static uint8_t tx_buf[10];
-static uint8_t rx_buf[10];
-static float cached_temp = BMI088_TEMP_OFFSET;
+/* SPI2 switches from synchronous access to DMA once the sampler takes ownership. */
+static BSP_DMA_BUFFER uint8_t tx_buf[8];
+static BSP_DMA_BUFFER uint8_t rx_buf[8];
 static uint32_t temp_read_counter = 0;
+static TaskHandle_t sampler;
+static bsp_imu_sample_t events;
+static uint32_t accel_ms, ready_accel_ms;
+
+typedef struct {
+    bsp_imu_sample_t sample;
+    uint8_t gyro[6];
+    uint8_t accel[6];
+    uint8_t temp[2];
+} raw_frame_t;
+
+/* EXTI, SPI2 and both DMA streams share preemption priority 5. */
+static enum { IDLE, GYRO, ACCEL, TEMP, FAULT } transfer;
+static uint32_t started_ms;
+static bool gyro_pending, accel_pending, temp_pending;
+static bool have_accel, have_temp;
+static raw_frame_t ready;
+
+static void transfer_failed(void) {
+    transfer = FAULT;
+    GYRO_CS_HIGH();
+    ACCEL_CS_HIGH();
+    BaseType_t wake = pdFALSE;
+    xTaskNotifyFromISR(sampler, 0, eSetValueWithOverwrite, &wake);
+    portYIELD_FROM_ISR(wake);
+}
+
+static void start_pending(void) {
+    uint16_t len;
+    if (gyro_pending) {
+        gyro_pending = false;
+        transfer = GYRO;
+        tx_buf[0] = BMI088_GYRO_X_L | 0x80;
+        len = 7;
+        GYRO_CS_LOW();
+    } else if (accel_pending) {
+        accel_pending = false;
+        transfer = ACCEL;
+        tx_buf[0] = BMI088_ACCEL_XOUT_L | 0x80;
+        len = 8;
+        ACCEL_CS_LOW();
+    } else if (temp_pending) {
+        temp_pending = false;
+        transfer = TEMP;
+        tx_buf[0] = BMI088_TEMP_M | 0x80;
+        len = 4;
+        ACCEL_CS_LOW();
+    } else {
+        return;
+    }
+    started_ms = bsp_time_get_ms_isr();
+    __DMB();
+    /* HAL would synchronously abort RX if the TX stream were still busy. */
+    if (SPI_PORT.hdmatx->State != HAL_DMA_STATE_READY ||
+        HAL_SPI_TransmitReceive_DMA(&SPI_PORT, tx_buf, rx_buf, len) != HAL_OK) {
+        transfer_failed();
+    }
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t pin) {
+    if (sampler == NULL) return;
+    const uint32_t cycles = bsp_dwt_get();
+    const uint32_t now = bsp_time_get_ms_isr();
+    if (pin == ACC_INT_Pin) {
+        events.accel_cycles = cycles;
+        accel_ms = now;
+        ++events.accel_sequence;
+        accel_pending = true;
+    } else if (pin == GYRO_INT_Pin) {
+        events.gyro_cycles = cycles;
+        events.timestamp_ms = now;
+        ++events.sequence;
+        gyro_pending = true;
+        if (temp_read_counter == 0) temp_pending = true;
+        if (++temp_read_counter == BMI088_TEMP_READ_DIV) temp_read_counter = 0;
+    } else {
+        return;
+    }
+    if (transfer == IDLE) start_pending();
+    else if (transfer != FAULT && now - started_ms >= SPI_TIMEOUT_MS) transfer_failed();
+}
+
+void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *spi) {
+    if (spi != &SPI_PORT) return;
+    BaseType_t wake = pdFALSE;
+    /* A new edge of the same sensor invalidates the in-flight timestamp. */
+    if (transfer == GYRO) {
+        GYRO_CS_HIGH();
+        if (!gyro_pending) {
+            memcpy(ready.gyro, rx_buf + 1, sizeof ready.gyro);
+            ready.sample.sequence = events.sequence;
+            ready.sample.gyro_cycles = events.gyro_cycles;
+            ready.sample.timestamp_ms = events.timestamp_ms;
+            xTaskNotifyFromISR(sampler, events.sequence, eSetValueWithOverwrite, &wake);
+        }
+    } else if (transfer == ACCEL) {
+        ACCEL_CS_HIGH();
+        if (!accel_pending) {
+            memcpy(ready.accel, rx_buf + 2, sizeof ready.accel);
+            ready.sample.accel_cycles = events.accel_cycles;
+            ready.sample.accel_sequence = events.accel_sequence;
+            ready_accel_ms = accel_ms;
+            have_accel = true;
+        }
+    } else if (transfer == TEMP) {
+        ACCEL_CS_HIGH();
+        memcpy(ready.temp, rx_buf + 2, sizeof ready.temp);
+        have_temp = true;
+    } else {
+        return;
+    }
+    transfer = IDLE;
+    start_pending();
+    portYIELD_FROM_ISR(wake);
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *spi) {
+    if (spi == &SPI_PORT && transfer != IDLE && transfer != FAULT) transfer_failed();
+}
 
 static int16_t read_le16(const uint8_t *buf) {
     return (int16_t) ((uint16_t) buf[0] | ((uint16_t) buf[1] << 8));
@@ -108,13 +232,15 @@ static bsp_status_t gyro_read(uint8_t addr, uint8_t *buf, uint8_t len) {
 }
 
 bsp_status_t bsp_imu_init(void) {
+    if (sampler != NULL) return BSP_STATUS_BUSY;
+    bsp_ram_domain_init();
     uint8_t resp = 0;
 
     /* Ensure both chip selects are idle HIGH and generate a CSB1 rising edge to enter SPI mode. */
     ACCEL_CS_HIGH();
     GYRO_CS_HIGH();
     bsp_time_delay(1);
-    (void) accel_read(BMI088_ACC_CHIP_ID, &resp, 1);
+    accel_read(BMI088_ACC_CHIP_ID, &resp, 1);
     bsp_time_delay_us(1000);
 
     bsp_status_t status = accel_write(BMI088_ACC_SOFTRESET, BMI088_ACC_SOFTRESET_VALUE, 1000);
@@ -174,36 +300,114 @@ bsp_status_t bsp_imu_init(void) {
     return BSP_STATUS_OK;
 }
 
-bsp_status_t bsp_imu_read(bsp_imu_data_t *data) {
-    if (data == NULL) return BSP_STATUS_ERROR;
-    bsp_imu_data_t ret = { 0 };
-    uint8_t buf[6];
-
-    bsp_status_t status = accel_read(BMI088_ACCEL_XOUT_L, buf, 6);
+bsp_status_t bsp_imu_start(void) {
+    if (sampler != NULL) return BSP_STATUS_BUSY;
+    bsp_status_t status = accel_write(BMI088_INT1_IO_CTRL,
+        BMI088_ACC_INT1_IO_ENABLE | BMI088_ACC_INT1_GPIO_HIGH, 200);
+    if (status == BSP_STATUS_OK) status = gyro_write(BMI088_GYRO_INT3_INT4_IO_CONF, BMI088_GYRO_INT3_GPIO_HIGH, 200);
+    if (status == BSP_STATUS_OK) status = gyro_write(BMI088_GYRO_INT3_INT4_IO_MAP, BMI088_GYRO_DRDY_IO_INT3, 200);
     if (status != BSP_STATUS_OK) return status;
-    for (uint8_t i = 0; i < 3; i++) {
-        ret.accel[i] = (float) read_le16(&buf[i * 2U]) * BMI088_ACCEL_3G_SEN;
-    }
 
-    status = gyro_read(BMI088_GYRO_X_L, buf, 6);
-    if (status != BSP_STATUS_OK) return status;
-    for (uint8_t i = 0; i < 3; i++) {
-        ret.gyro[i] = (float) read_le16(&buf[i * 2U]) * BMI088_GYRO_2000_SEN;
-    }
-
-    /* BMI088 temperature updates every 1.28 s; decimate reads to ~10 Hz at 1 kHz polling. */
-    if (temp_read_counter == 0U) {
-        status = accel_read(BMI088_TEMP_M, buf, 2);
-        if (status != BSP_STATUS_OK) return status;
-        int16_t raw_temp = (int16_t) (((uint16_t) buf[0] << 3) | ((uint16_t) buf[1] >> 5));
-        if (raw_temp > 1023) raw_temp -= 2048;
-        cached_temp = (float) raw_temp * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
-    }
-    if (++temp_read_counter >= BMI088_TEMP_READ_DIV) {
+    status = accel_write(BMI088_INT_MAP_DATA, BMI088_ACC_INT1_DRDY_INTERRUPT, 200);
+    if (status == BSP_STATUS_OK) status = gyro_write(BMI088_GYRO_CTRL, BMI088_DRDY_ON, 200);
+    if (status == BSP_STATUS_OK) {
         temp_read_counter = 0;
+        const unsigned long state = bsp_sys_enter_critical();
+        ready_accel_ms = bsp_time_get_ms();
+        sampler = xTaskGetCurrentTaskHandle();
+        bsp_sys_exit_critical(state);
     }
-    ret.temp = cached_temp;
+    return status;
+}
 
-    *data = ret;
+static void decode_axes(float axes[3], const uint8_t bytes[6], float scale) {
+    for (unsigned i = 0; i < 3; ++i) axes[i] = (float) read_le16(bytes + 2 * i) * scale;
+}
+
+static float decode_temp(const uint8_t bytes[2]) {
+    int16_t raw = (int16_t) (((uint16_t) bytes[0] << 3) | (bytes[1] >> 5));
+    if (raw > 1023) raw -= 2048;
+    return (float) raw * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
+}
+
+bsp_status_t bsp_imu_read(bsp_imu_data_t *data) {
+    static float cached_temp;
+    if (data == NULL) return BSP_STATUS_ERROR;
+    if (sampler != NULL) return BSP_STATUS_BUSY;
+    uint8_t accel[6], gyro[6];
+    bsp_status_t status = accel_read(BMI088_ACCEL_XOUT_L, accel, sizeof accel);
+    if (status != BSP_STATUS_OK) return status;
+    status = gyro_read(BMI088_GYRO_X_L, gyro, sizeof gyro);
+    if (status != BSP_STATUS_OK) return status;
+    if (temp_read_counter == 0) {
+        uint8_t temp[2];
+        status = accel_read(BMI088_TEMP_M, temp, sizeof temp);
+        if (status != BSP_STATUS_OK) return status;
+        cached_temp = decode_temp(temp);
+    }
+    if (++temp_read_counter == BMI088_TEMP_READ_DIV) temp_read_counter = 0;
+    decode_axes(data->accel, accel, BMI088_ACCEL_3G_SEN);
+    decode_axes(data->gyro, gyro, BMI088_GYRO_2000_SEN);
+    data->temp = cached_temp;
+    return BSP_STATUS_OK;
+}
+
+static bsp_status_t recover_spi(void) {
+    /* HAL may clear SPI DMA requests before both streams have stopped. Reset the
+       peripheral and drain both IRQ sources before reusing the same buffers. */
+    HAL_NVIC_DisableIRQ(SPI2_IRQn);
+    HAL_NVIC_DisableIRQ(DMA1_Stream3_IRQn);
+    HAL_NVIC_DisableIRQ(DMA1_Stream4_IRQn);
+    GYRO_CS_HIGH();
+    ACCEL_CS_HIGH();
+    __HAL_RCC_SPI2_FORCE_RESET();
+    __HAL_RCC_SPI2_RELEASE_RESET();
+    const HAL_StatusTypeDef rx = HAL_DMA_Init(SPI_PORT.hdmarx);
+    const HAL_StatusTypeDef tx = HAL_DMA_Init(SPI_PORT.hdmatx);
+    if (rx != HAL_OK || tx != HAL_OK || HAL_SPI_Init(&SPI_PORT) != HAL_OK) return BSP_STATUS_ERROR;
+
+    HAL_NVIC_ClearPendingIRQ(SPI2_IRQn);
+    HAL_NVIC_ClearPendingIRQ(DMA1_Stream3_IRQn);
+    HAL_NVIC_ClearPendingIRQ(DMA1_Stream4_IRQn);
+    const unsigned long state = bsp_sys_enter_critical();
+    HAL_NVIC_EnableIRQ(SPI2_IRQn);
+    HAL_NVIC_EnableIRQ(DMA1_Stream3_IRQn);
+    HAL_NVIC_EnableIRQ(DMA1_Stream4_IRQn);
+    gyro_pending = accel_pending = temp_pending = false;
+    have_accel = have_temp = false;
+    ready_accel_ms = bsp_time_get_ms();
+    temp_read_counter = 0;
+    transfer = IDLE;
+    bsp_sys_exit_critical(state);
+    return BSP_STATUS_OK;
+}
+
+bsp_status_t bsp_imu_wait(bsp_imu_data_t *data, bsp_imu_sample_t *sample, uint32_t timeout_ms) {
+    if (!data || !sample || xTaskGetCurrentTaskHandle() != sampler) return BSP_STATUS_ERROR;
+    uint32_t sequence;
+    const bool notified = xTaskNotifyWait(0, 0, &sequence, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+    const unsigned long state = bsp_sys_enter_critical();
+    const uint32_t now = bsp_time_get_ms();
+    if (transfer == FAULT || (transfer != IDLE && now - started_ms >= SPI_TIMEOUT_MS)) {
+        transfer = FAULT;
+        bsp_sys_exit_critical(state);
+        if (recover_spi() != BSP_STATUS_OK || notified) return BSP_STATUS_ERROR;
+        return BSP_STATUS_TIMEOUT;
+    }
+    if (!notified) {
+        bsp_sys_exit_critical(state);
+        return BSP_STATUS_TIMEOUT;
+    }
+    const raw_frame_t frame = ready;
+    const bool offline = now - ready_accel_ms >= 5U;
+    const bool valid = have_accel && have_temp && sequence == frame.sample.sequence &&
+                       now - frame.sample.timestamp_ms < 2U;
+    bsp_sys_exit_critical(state);
+    if (offline) return BSP_STATUS_OFFLINE;
+    if (!valid) return BSP_STATUS_BUSY;
+    decode_axes(data->gyro, frame.gyro, BMI088_GYRO_2000_SEN);
+    decode_axes(data->accel, frame.accel, BMI088_ACCEL_3G_SEN);
+    data->temp = decode_temp(frame.temp);
+    *sample = frame.sample;
     return BSP_STATUS_OK;
 }

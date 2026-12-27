@@ -1,9 +1,19 @@
 #include "usb_msc_port.h"
+#include "bsp/recovery.h"
 #include "bsp/sys.h"
+
+static int msc_write(uint8_t busid, uint8_t ep, const uint8_t *buf, uint32_t len) {
+    const int status = usbd_ep_start_write(busid, ep, buf, len);
+    if (status != 0) usb_msc_halt(true);
+    return status;
+}
 
 /* CherryUSB 1.6.1 keeps its BOT state private. Share it with the board adapter
  * so a reset during a deferred media read cannot submit stale data or status. */
+/* The class discards write errors for CSWs and SCSI responses. */
+#define usbd_ep_start_write msc_write
 #include "class/msc/usbd_msc.c"
+#undef usbd_ep_start_write
 
 static const bsp_usb_disk_t *media;
 static struct usbd_interface interface;
@@ -36,12 +46,11 @@ static void fail_command(uint32_t sense) {
         if (m->cbw.bmFlags & 0x80U) {
             /* End the IN data phase with a short packet before returning the CSW. */
             failed_in = true;
-            if (usbd_ep_start_write(0, mass_ep_data[0][MSD_IN_EP_IDX].ep_addr, NULL, 0))
-                usb_msc_cancel();
+            msc_write(0, mass_ep_data[0][MSD_IN_EP_IDX].ep_addr, NULL, 0);
             return;
         }
         if (usbd_ep_set_stall(0, mass_ep_data[0][MSD_OUT_EP_IDX].ep_addr)) {
-            usb_msc_cancel();
+            usb_msc_halt(true);
             return;
         }
     }
@@ -56,8 +65,7 @@ static void bulk_out(uint8_t busid, uint8_t ep, uint32_t len) {
     if (len == sizeof(m->cbw)) memcpy(&m->cbw, m->block_buffer, sizeof(m->cbw));
     if (len != sizeof(m->cbw) || m->cbw.dSignature != MSC_CBW_Signature ||
         !m->cbw.bCBLength || m->cbw.bCBLength > sizeof(m->cbw.CB)) {
-        (void) usbd_ep_set_stall(busid, mass_ep_data[0][MSD_IN_EP_IDX].ep_addr);
-        (void) usbd_ep_set_stall(busid, mass_ep_data[0][MSD_OUT_EP_IDX].ep_addr);
+        usb_msc_halt(false);
         return;
     }
     m->csw.dTag = m->cbw.dTag;
@@ -154,7 +162,7 @@ void usb_msc_attach(const bsp_usb_disk_t *disk, uint8_t out, uint8_t in,
 }
 
 void bsp_usb_poll(void) {
-    usb_poll_endpoints();
+    usb_poll_endpoints(false);
     if (media == NULL || bsp_sys_in_isr() || !usb_device_is_configured(0) || usb_device_is_suspend(0)) return;
     struct usbd_msc_priv *m = &g_usbd_msc[0];
     unsigned long state = bsp_sys_enter_critical();
@@ -172,9 +180,7 @@ void bsp_usb_poll(void) {
     if (generation == session && usb_device_is_configured(0) && m->stage == MSC_DATA_IN) {
         if (status != BSP_STATUS_OK) {
             fail_command(0x031100); /* MEDIUM ERROR / unrecovered read */
-        } else if (usbd_ep_start_write(0, mass_ep_data[0][MSD_IN_EP_IDX].ep_addr, sector, sizeof(sector))) {
-            usb_msc_cancel();
-        } else {
+        } else if (msc_write(0, mass_ep_data[0][MSD_IN_EP_IDX].ep_addr, sector, sizeof(sector)) == 0) {
             m->start_sector++;
             m->csw.dDataResidue -= sizeof(sector);
             if (--m->nsectors == 0) m->stage = MSC_SEND_CSW;

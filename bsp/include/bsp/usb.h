@@ -37,10 +37,12 @@ typedef struct {
 } bsp_usb_config_t;
 
 /* A zeroed config leaves USB disconnected.
- * CDC capacity is max(1, USB_CDC_COUNT). WinUSB requires USB_WINUSB_ENABLE. */
+ * CDC capacity is max(1, USB_CDC_COUNT). WinUSB requires USB_WINUSB_ENABLE.
+ * For automatic recovery without a disk, initialize from an ordinary task
+ * outside critical sections. Startup may wait for space in the timer queue. */
 bsp_status_t bsp_usb_init(const bsp_usb_config_t *config);
-/* A single task must poll after initialization. Each call completes deferred
- * endpoint recovery and serves at most one disk sector. */
+/* With a disk, one task must poll for endpoint recovery and up to one sector
+ * per call. Without a disk, polling is optional and retries endpoints now. */
 void bsp_usb_poll(void);
 bool bsp_usb_is_configured(void);
 uint8_t bsp_usb_cdc_count(void);

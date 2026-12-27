@@ -9,11 +9,14 @@
 #include "bsp/sys.h"
 #include "bsp/time.h"
 #include "bsp/ram_domain.h"
+#include "bsp/recovery.h"
 
 typedef enum {
     UART_TX_IDLE,
     UART_TX_ASYNC,
     UART_TX_BLOCKING,
+    UART_RECONFIGURING,
+    UART_OFFLINE,
 } uart_tx_state_e;
 
 static bsp_uart_handle_t *const handles[BSP_UART_DEVICE_COUNT] = {
@@ -29,6 +32,8 @@ static bsp_frame_ring_t tx_queues[BSP_UART_DEVICE_COUNT];
 static BSP_DMA_BUFFER uint8_t tx_buffers[BSP_UART_DEVICE_COUNT][BSP_SERIAL_BUFFER_SIZE];
 static BSP_DMA_BUFFER uint8_t rx_buffers[BSP_UART_DEVICE_COUNT][2][BSP_SERIAL_BUFFER_SIZE];
 static uint8_t rx_active[BSP_UART_DEVICE_COUNT];
+/* UART and DMA IRQs share priority 5. Task-side updates hold the BSP critical section. */
+static volatile uint8_t rx_retry;
 static uart_tx_state_e tx_states[BSP_UART_DEVICE_COUNT];
 static bsp_serial_callback_t callbacks[BSP_UART_DEVICE_COUNT];
 static bsp_uart_stats_t stats[BSP_UART_DEVICE_COUNT];
@@ -65,11 +70,47 @@ static bsp_status_t uart_start_rx(uint8_t index, uint8_t next) {
         __HAL_DMA_DISABLE_IT(handle->hdmarx, DMA_IT_HT);
         handle->hdmarx->XferErrorCallback = uart_dma_error;
         rx_active[index] = next;
+        rx_retry &= ~(1U << index);
     } else {
         stats[index].rx_error_count++;
+        if (callbacks[index] != NULL) rx_retry |= 1U << index;
     }
     stats[index].last_status = status;
     return status;
+}
+
+static bsp_status_t uart_restart_rx(uint8_t index) {
+    bsp_uart_handle_t *const handle = handles[index];
+    const uint32_t receiver_enabled = READ_BIT(handle->Instance->CR1, USART_CR1_RE);
+    CLEAR_BIT(handle->Instance->CR1, USART_CR1_RE);
+    __HAL_UART_CLEAR_FLAG(handle, UART_CLEAR_PEF | UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF);
+    __HAL_UART_SEND_REQ(handle, UART_RXDATA_FLUSH_REQUEST);
+    const bsp_status_t status = uart_start_rx(index, rx_active[index]);
+    if (receiver_enabled != 0U) SET_BIT(handle->Instance->CR1, USART_CR1_RE);
+    return status;
+}
+
+void uart_retry_rx(void) {
+    const uint8_t pending = rx_retry;
+    if (!pending) return;
+    for (uint8_t index = 0; index < BSP_UART_DEVICE_COUNT; ++index) {
+        const uint8_t bit = 1U << index;
+        if (!(pending & bit)) continue;
+
+        bsp_uart_handle_t *const handle = handles[index];
+        DMA_HandleTypeDef *const dma = handle->hdmarx;
+        const DMA_Stream_TypeDef *const stream = dma->Instance;
+        const unsigned long state = bsp_sys_enter_critical();
+        /* Recheck after IRQs are masked. HAL_DMA_Init waits for EN to clear. */
+        if ((rx_retry & bit) && handle->RxState == HAL_UART_STATE_READY && !(stream->CR & DMA_SxCR_EN)) {
+            const HAL_DMA_StateTypeDef dma_state = HAL_DMA_GetState(dma);
+            if (dma_state == HAL_DMA_STATE_READY ||
+                (dma_state == HAL_DMA_STATE_ERROR && HAL_DMA_Init(dma) == HAL_OK)) {
+                (void) uart_restart_rx(index);
+            }
+        }
+        bsp_sys_exit_critical(state);
+    }
 }
 
 static bsp_status_t uart_vprintf(
@@ -95,10 +136,11 @@ bsp_status_t bsp_uart_send(bsp_uart_e device, const uint8_t *data, uint32_t len)
     }
     unsigned long state = bsp_sys_enter_critical();
     if (tx_states[device] != UART_TX_IDLE) {
-        stats[device].last_status = BSP_STATUS_BUSY;
+        const bsp_status_t status = tx_states[device] == UART_OFFLINE ? BSP_STATUS_OFFLINE : BSP_STATUS_BUSY;
+        stats[device].last_status = status;
         stats[device].tx_error_count++;
         bsp_sys_exit_critical(state);
-        return BSP_STATUS_BUSY;
+        return status;
     }
     tx_states[device] = UART_TX_BLOCKING;
     bsp_sys_exit_critical(state);
@@ -126,8 +168,8 @@ bsp_status_t bsp_uart_send_async(bsp_uart_e device, const uint8_t *data, uint32_
             tx_states[device] = UART_TX_IDLE;
             stats[device].tx_error_count++;
         }
-    } else if (tx_states[device] == UART_TX_BLOCKING) {
-        status = BSP_STATUS_BUSY;
+    } else if (tx_states[device] != UART_TX_ASYNC) {
+        status = tx_states[device] == UART_OFFLINE ? BSP_STATUS_OFFLINE : BSP_STATUS_BUSY;
         stats[device].tx_error_count++;
     } else if (!bsp_frame_ring_push(&tx_queues[device], data, (uint16_t) len)) {
         status = BSP_STATUS_BUSY;
@@ -160,21 +202,23 @@ bsp_status_t bsp_uart_set_callback(bsp_uart_e device, bsp_serial_callback_t call
     if (!uart_device_valid(device) || callback == NULL) return BSP_STATUS_ERROR;
     bsp_uart_handle_t *const handle = handles[device];
     if (handle->hdmarx == NULL) return BSP_STATUS_ERROR;
+    const bsp_status_t recovery = bsp_recovery_init();
+    if (recovery != BSP_STATUS_OK) return recovery;
     bsp_ram_domain_init();
 
     const unsigned long state = bsp_sys_enter_critical();
+    if (tx_states[device] == UART_RECONFIGURING || tx_states[device] == UART_OFFLINE) {
+        const bsp_status_t status = tx_states[device] == UART_OFFLINE ? BSP_STATUS_OFFLINE : BSP_STATUS_BUSY;
+        bsp_sys_exit_critical(state);
+        return status;
+    }
     if (callbacks[device] != NULL && (callbacks[device] != callback ||
         handle->RxState != HAL_UART_STATE_READY || HAL_DMA_GetState(handle->hdmarx) != HAL_DMA_STATE_READY)) {
         bsp_sys_exit_critical(state);
         return BSP_STATUS_BUSY;
     }
-    const uint32_t receiver_enabled = READ_BIT(handle->Instance->CR1, USART_CR1_RE);
-    CLEAR_BIT(handle->Instance->CR1, USART_CR1_RE);
-    __HAL_UART_CLEAR_FLAG(handle, UART_CLEAR_PEF | UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF);
-    __HAL_UART_SEND_REQ(handle, UART_RXDATA_FLUSH_REQUEST);
-    const bsp_status_t status = uart_start_rx(device, rx_active[device]);
+    const bsp_status_t status = uart_restart_rx(device);
     if (status == BSP_STATUS_OK) callbacks[device] = callback;
-    if (receiver_enabled != 0U) SET_BIT(handle->Instance->CR1, USART_CR1_RE);
 
     bsp_sys_exit_critical(state);
     return status;
@@ -186,7 +230,7 @@ bsp_status_t bsp_uart_set_baudrate(bsp_uart_e device, uint32_t baudrate) {
     const uint32_t started = bsp_time_get_ms();
     for (;;) {
         const unsigned long lock = bsp_sys_enter_critical();
-        if (callbacks[device] != NULL) {
+        if (callbacks[device] != NULL || tx_states[device] == UART_RECONFIGURING) {
             bsp_sys_exit_critical(lock);
             return BSP_STATUS_BUSY;
         }
@@ -194,8 +238,8 @@ bsp_status_t bsp_uart_set_baudrate(bsp_uart_e device, uint32_t baudrate) {
         const bool busy = tx_states[device] != UART_TX_IDLE ||
             state == HAL_UART_STATE_BUSY_TX || state == HAL_UART_STATE_BUSY_RX ||
             state == HAL_UART_STATE_BUSY_TX_RX;
-        if (!busy) {
-            tx_states[device] = UART_TX_BLOCKING;
+        if (!busy || tx_states[device] == UART_OFFLINE) {
+            tx_states[device] = UART_RECONFIGURING;
             bsp_sys_exit_critical(lock);
             break;
         }
@@ -212,13 +256,13 @@ bsp_status_t bsp_uart_set_baudrate(bsp_uart_e device, uint32_t baudrate) {
 
     const uint32_t previous_baudrate = handles[device]->Init.BaudRate;
     handles[device]->Init.BaudRate = baudrate;
-    const bsp_status_t status = bsp_status_from_hal(HAL_UART_Init(handles[device]));
+    bsp_status_t status = bsp_status_from_hal(HAL_UART_Init(handles[device]));
     if (status != BSP_STATUS_OK) {
         handles[device]->Init.BaudRate = previous_baudrate;
-        (void) HAL_UART_Init(handles[device]);
+        if (HAL_UART_Init(handles[device]) != HAL_OK) status = BSP_STATUS_OFFLINE;
     }
     const unsigned long lock = bsp_sys_enter_critical();
-    tx_states[device] = UART_TX_IDLE;
+    tx_states[device] = status == BSP_STATUS_OFFLINE ? UART_OFFLINE : UART_TX_IDLE;
     stats[device].last_status = status;
     bsp_sys_exit_critical(lock);
     return status;
@@ -232,7 +276,9 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *handle, uint16_t length) {
 
         const uint8_t completed = rx_active[index];
         if (uart_start_rx(index, completed ^ 1U) != BSP_STATUS_OK) {
+            // Abort may synchronously rearm DMA on the completed buffer.
             (void) HAL_UART_AbortReceive_IT(handle);
+            return;
         }
         callback((bsp_serial_t) index, rx_buffers[index][completed], length);
         return;
@@ -283,12 +329,9 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *handle) {
         stats[index].rx_error_count++;
         stats[index].last_status = BSP_STATUS_ERROR;
         if (handle->RxState == HAL_UART_STATE_READY && HAL_DMA_GetState(handle->hdmarx) == HAL_DMA_STATE_READY) {
-            const uint32_t receiver_enabled = READ_BIT(handle->Instance->CR1, USART_CR1_RE);
-            CLEAR_BIT(handle->Instance->CR1, USART_CR1_RE);
-            __HAL_UART_CLEAR_FLAG(handle, UART_CLEAR_PEF | UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF);
-            __HAL_UART_SEND_REQ(handle, UART_RXDATA_FLUSH_REQUEST);
-            (void) uart_start_rx(index, rx_active[index]);
-            if (receiver_enabled != 0U) SET_BIT(handle->Instance->CR1, USART_CR1_RE);
+            (void) uart_restart_rx(index);
+        } else {
+            rx_retry |= 1U << index;
         }
         return;
     }

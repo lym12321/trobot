@@ -65,7 +65,7 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     bsp_dwt_init();
     ins::init();
 
-    bsp_led_set(hw_failed ? 50 : 0, hw_failed ? 0 : 50, 0);
+    bsp_led_set(hw_failed ? 50 : 0, 0, 0);
     bsp_buzzer_flash(4500, 0.2f, 100);
     bsp_time_delay(100);
 
@@ -77,10 +77,15 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     // ins::register_terminal_commands();
     // music::register_terminal_commands();
     while (!ins::ready()) {
-        os::task::sleep(5);
+        if (ins::calibration_status().state == ins::calibration_state_e::FAILED) {
+            bsp_led_set(50, 0, 0);
+            for (;;) os::task::sleep(100);
+        }
         bsp_iwdg_refresh();
+        os::task::sleep(5);
     }
 
+    if (hw_failed == 0) bsp_led_set(0, 50, 0);
     bsp_buzzer_flash(4500, 0.2f, 75);
     bsp_time_delay(50);
     bsp_buzzer_flash(4500, 0.2f, 75);
@@ -93,7 +98,6 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
             bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 3000) / 3000.0f, 1.0f, 0.3f);
         }
         bsp_iwdg_refresh();
-        bsp_usb_poll();
         os::task::sleep(5);
     }
 }

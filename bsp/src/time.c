@@ -38,9 +38,9 @@ uint64_t bsp_time_get_us(void) {
     uint32_t val = SysTick->VAL;
     if ((SCB->ICSR & SCB_ICSR_PENDSTSET_Msk) != 0U) {
         val = SysTick->VAL;
-        if (val > (load / 2U)) {
-            ticks++;
-        }
+        /* The pending bit means this tick has elapsed while its handler is masked.
+         * Do not infer the wrap from VAL: it can cross half-period between reads. */
+        ticks++;
     }
     bsp_sys_exit_critical(state);
 
