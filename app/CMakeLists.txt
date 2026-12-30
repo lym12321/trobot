@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 project(app VERSION 0.0.1 LANGUAGES C CXX ASM)
 
-set(SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/chassis/power.cc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/main/main.cc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/task/example_task.cc"
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
 )
 
 add_library(app OBJECT ${SOURCES})
