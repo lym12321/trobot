@@ -1,47 +1,60 @@
-# TRobot
+![TRobot](assets/trobot.svg)
 
-**T**GU **R**obot: The next robot embedded development framework.
+<p align="center">
+  <strong>T</strong>GU <strong>R</strong>obot: The next robot embedded development framework.<br>
+  面向达妙 DM-MC-Board02 的嵌入式开发框架
+</p>
 
-## 构建与烧录
-
-构建工具包括 Git、STM32CubeMX、CMake、Ninja 和 Arm GNU Toolchain。
+## 快速开始
 
 ```sh
 git clone --branch dev --recurse-submodules https://github.com/lym12321/trobot.git
 cd trobot
 ```
 
-在 STM32CubeMX 中打开 `trobot.ioc`，执行 **Generate Code**，然后直接构建。工程使用 `config/STM32H723XG_FLASH.ld`，CubeMX 在根目录生成的脚本可留在原处。
+用 STM32CubeMX 打开 `trobot.ioc`，点击 **Generate Code**。
+
+### 编译
+
+编译需要 Arm GNU Toolchain、Ninja 和 CMake 3.22 及以上版本。预设可选 `Debug` 或 `Release`。
 
 ```sh
 cmake --preset Debug
 cmake --build --preset Debug
 ```
 
-调试固件输出至 `build/Debug/trobot.elf`。优化构建使用 `Release` 预设。
+### 烧录
 
-连接 ST-Link 后，用 OpenOCD 烧录 Debug 固件。使用 DAPLink 时，将配置文件换成 `config/daplink.cfg`。两种配置都会在烧录后自动校验。
+用 OpenOCD 烧录固件。ST-Link 使用 `config/stlink.cfg`，DAPLink 等 CMSIS-DAP 探针使用 `config/daplink.cfg`。
 
 ```sh
 openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 ```
 
-串口终端、GDB 调试及板载日志导出见[板上调试指南](docs/board-debug.md)。
+看到 `Verified OK` 后，将开发板静置至少 5 秒。启动完成时蜂鸣器连响两声，RGB 灯开始渐变。
 
-## 项目结构
+## 应用开发
 
-- `app/` 实现机器人行为，在 `app/main/main.cc` 的 `app_entrance()` 中创建应用任务。
-- `components/` 提供可复用的驱动和算法，各组件导出 `components::<name>` CMake 目标。
-- `config/` 保存链接脚本和 ST-Link、CMSIS-DAP 的 OpenOCD 配置。
-- `bsp/` 封装板载外设，提供 `bsp_*` C 接口。
+应用层使用 C++23。CMake 会自动编译 `app/` 下的 `.c`、`.cc` 和 `.cpp` 文件。
 
-<img src="assets/architecture.png" width="640" alt="trobot 分层架构">
+以底盘控制为例，参照 [`example_task`](app/task/example_task.cc) 的创建流程添加独立任务。
 
-## 可选组件
+1. 新建 `app/task/chassis_task.cc`，在 `void chassis_task(void *)` 中编写控制循环。
+2. 在 [main.cc](app/main/main.cc) 中声明 `chassis_task`，由 `app_entrance()` 调用 `os::task::create()` 创建任务。
 
-CMake 自动发现 `components/` 下的组件，并将导出 `components::<目录名>` 目标的组件链接到应用。安装可选组件后，重新配置 CMake 即可使用。
+| 目录 | 内容 |
+| --- | --- |
+| app | 应用入口和 FreeRTOS 任务 |
+| components | 电机、遥控、姿态解算、PID |
+| bsp | STM32H723 板级驱动 |
+| config | 链接脚本和 OpenOCD 配置 |
+| docs | [硬件手册](docs/DM-MC-Board02_User_Manual_V1.1.pdf)、[调试与日志](docs/board-debug.md)、[迁移](docs/migration.md) |
+
+### 可选组件
+
+按需添加 CMSIS-DSP 或 RoboMaster 裁判系统组件，再运行 `cmake --preset Debug`。
 
 ```sh
 git submodule add -f https://github.com/lym12321/tr_comp_cmsis_dsp.git components/cmsis-dsp
-git submodule add -f https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
+git submodule add -f -b dev https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
 ```

@@ -15,11 +15,13 @@ The following is a representative layout after a recursive clone and code genera
 |-- assets/                       Documentation images
 |-- bsp/                          Framework board support and hardware drivers
 |   |-- include/bsp/              Public BSP interfaces
-|   |-- src/                      Driver implementations
-|   |-- internal/                 Private headers
-|   |-- flash/                    Flash drivers and ports
-|   |-- segger/                   Debugging/tracing support
-|   `-- usb_device/               Framework-maintained USB port
+|   |-- src/                      BSP drivers, including flash.c, usb.c and usb_msc.c
+|   |-- internal/                 Private headers, configuration and drivers
+|   |   |-- bsp/                  Private BSP interfaces
+|   |   |-- cherryusb/            CherryUSB configuration
+|   |   |-- segger/               RTT and SystemView configuration
+|   |   `-- w25q64/               Flash chip driver
+|   `-- third_party/              Bundled cherryusb/, easyflash/ and segger/ sources
 |-- components/                   Reusable modules, mostly Git submodules
 |   |-- CMakeLists.txt
 |   `-- <module>/                 include/<module>/, src/, optional internal/
@@ -32,8 +34,7 @@ The following is a representative layout after a recursive clone and code genera
 |   |-- Inc/                      Peripheral headers, FreeRTOSConfig.h, etc.
 |   `-- Src/                      main.c, freertos.c, peripheral init, IRQs, etc.
 |-- Drivers/                      CubeMX-provided CMSIS and STM32 HAL/LL libraries
-|-- Middlewares/                  CubeMX-provided FreeRTOS and USB libraries
-|-- USB_DEVICE/                   CubeMX-generated USB application/target files
+|-- Middlewares/                  CubeMX-provided FreeRTOS sources
 |-- build/                        Local build output; presets use build/Debug
 |-- cmake-build-debug/            Optional CLion default-profile build output
 |-- .idea/                        Optional local CLion settings
@@ -61,7 +62,8 @@ The following is a representative layout after a recursive clone and code genera
 - **Report every BSP change.** In the final response, identify the files/interfaces changed, why the application could not use the previous behavior, affected hardware or existing callers, and build/hardware verification results. Separate completed checks from checks that still need the user's board.
 - **Use `components/` for reusable capabilities.** Existing modules cover motors, remote controls, controllers, INS, math, music, utilities, and CMSIS-DSP. New generic modules or necessary fixes may be added here within the user's requested scope, following neighboring `include/<name>/`, `src/`, optional `internal/`, and `components::<name>` CMake conventions. Application-specific wiring and policy stay in `app/`. Review API compatibility before modifying a shared component and report the affected module and callers.
 - **Respect component repository boundaries.** Inspect `.gitmodules` and the module's Git status before editing: most components are separate repositories, so their file changes are not ordinary superproject file changes. Do not change component remotes or assume permission to push to upstream repositories. For a new non-submodule component, check `.gitignore` (`components/*` is ignored) and ensure its sources can be versioned and its CMake target is included. Apply the submodule synchronization rules above only when committing/pushing is authorized.
-- **Treat generated/vendor code as read-only by default.** This includes `Core/`, `Drivers/`, `Middlewares/`, root `USB_DEVICE/`, `cmake/`, `CMakePresets.json`, `.mxproject`, and startup code. Reading them to understand initialization or diagnose failures is allowed. Do not patch them to implement application logic, suppress build errors, or change hardware configuration. `bsp/usb_device/` is a separate framework port, not the root generated `USB_DEVICE/` directory; inspect the CMake source lists to determine which implementation is actually compiled before changing USB behavior.
+- **Treat generated/vendor code as read-only by default.** This includes `Core/`, `Drivers/`, `Middlewares/`, root `USB_DEVICE/` if present, `cmake/`, `CMakePresets.json`, `.mxproject`, and startup code. Reading them to understand initialization or diagnose failures is allowed. Do not patch them to implement application logic, suppress build errors, or change hardware configuration.
+- **Keep USB device support in the BSP.** [`bsp/CMakeLists.txt`](../bsp/CMakeLists.txt) builds CherryUSB, whose STM32 port provides `OTG_HS_IRQHandler`. In CubeMX, keep the `USB_OTG_HS` peripheral and its interrupt enabled. Leave the `USB_DEVICE` middleware and generation of `OTG_HS_IRQHandler` disabled.
 - **Keep build artifacts separate from source.** Do not edit generated files under `build/` or `cmake-build-*/` as a fix. Configure the existing ARM CMake preset and regenerate build files when application/module source lists change. Keep framework build integration in the maintained CMake files rather than patching `cmake/stm32cubemx/CMakeLists.txt`.
 
 ## CubeMX Modification and Regeneration Boundary
