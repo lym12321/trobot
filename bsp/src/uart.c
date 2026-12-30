@@ -8,7 +8,6 @@
 #include "ring.h"
 #include "bsp/sys.h"
 #include "bsp/time.h"
-#include "bsp/ram_domain.h"
 #include "bsp/recovery.h"
 
 typedef enum {
@@ -157,7 +156,6 @@ bsp_status_t bsp_uart_send(bsp_uart_e device, const uint8_t *data, uint32_t len)
 
 bsp_status_t bsp_uart_send_async(bsp_uart_e device, const uint8_t *data, uint32_t len) {
     if (!uart_device_valid(device) || data == NULL || len == 0 || len > BSP_UART_BUFFER_SIZE) return BSP_STATUS_ERROR;
-    bsp_ram_domain_init();
     const unsigned long state = bsp_sys_enter_critical();
     bsp_status_t status = BSP_STATUS_OK;
     if (tx_states[device] == UART_TX_IDLE) {
@@ -204,7 +202,6 @@ bsp_status_t bsp_uart_set_callback(bsp_uart_e device, bsp_serial_callback_t call
     if (handle->hdmarx == NULL) return BSP_STATUS_ERROR;
     const bsp_status_t recovery = bsp_recovery_init();
     if (recovery != BSP_STATUS_OK) return recovery;
-    bsp_ram_domain_init();
 
     const unsigned long state = bsp_sys_enter_critical();
     if (tx_states[device] == UART_RECONFIGURING || tx_states[device] == UART_OFFLINE) {

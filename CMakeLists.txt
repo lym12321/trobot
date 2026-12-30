@@ -61,6 +61,7 @@ set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${_TROBO
 # INS 启动诊断使用 newlib-nano 的浮点输出。
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,-u,_printf_float
+    -Wl,--require-defined=bsp_ram_preinit
 )
 
 add_subdirectory(bsp)

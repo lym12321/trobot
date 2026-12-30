@@ -10,7 +10,6 @@
 #include "bsp/spi.h"
 #include "bsp/time.h"
 #include "bsp/sys.h"
-#include "bsp/ram_domain.h"
 #include "bsp/bmi088_reg.h"
 
 #include "gpio.h"
@@ -233,7 +232,6 @@ static bsp_status_t gyro_read(uint8_t addr, uint8_t *buf, uint8_t len) {
 
 bsp_status_t bsp_imu_init(void) {
     if (sampler != NULL) return BSP_STATUS_BUSY;
-    bsp_ram_domain_init();
     uint8_t resp = 0;
 
     /* Ensure both chip selects are idle HIGH and generate a CSB1 rising edge to enter SPI mode. */

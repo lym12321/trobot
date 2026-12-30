@@ -4,10 +4,8 @@
 
 #include "bsp/sys.h"
 #include "bsp/def.h"
-#include "bsp/ram_domain.h"
 
 #include <reent.h>
-#include <stdbool.h>
 #include <string.h>
 
 #include "main.h"
@@ -18,19 +16,14 @@
 extern uint8_t _sdtcm_bss[], _edtcm_bss[];
 extern uint8_t _sdma_buf[], _edma_buf[];
 
-void bsp_ram_domain_init(void) {
-    static bool initialized;
-    if (initialized) return;
-    const unsigned long state = bsp_sys_enter_critical();
-    if (!initialized) {
-        __HAL_RCC_D2SRAM1_CLK_ENABLE();
-        __HAL_RCC_D2SRAM2_CLK_ENABLE();
-        memset(_sdtcm_bss, 0, (size_t) (_edtcm_bss - _sdtcm_bss));
-        memset(_sdma_buf, 0, (size_t) (_edma_buf - _sdma_buf));
-        initialized = true;
-    }
-    bsp_sys_exit_critical(state);
+static void bsp_ram_domain_init(void) {
+    __HAL_RCC_D2SRAM1_CLK_ENABLE();
+    __HAL_RCC_D2SRAM2_CLK_ENABLE();
+    memset(_sdtcm_bss, 0, (size_t) (_edtcm_bss - _sdtcm_bss));
+    memset(_sdma_buf, 0, (size_t) (_edma_buf - _sdma_buf));
 }
+
+void (*const bsp_ram_preinit)(void) __attribute__((section(".preinit_array"))) = bsp_ram_domain_init;
 
 void __assert_func(const char *file, int line, const char *func, const char *failedexpr) {
     (void) func;
