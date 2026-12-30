@@ -22,7 +22,7 @@ static bsp_usb_config_t active;
 static bool initialized;
 static char serial_number[16];
 static uint8_t last_in, last_ep, cdc_out_base, cdc_int_base, win_out, win_in, msc_out, msc_in;
-static volatile enum { USB_NO_CLEANUP, USB_STOP_TX, USB_CLOSE_ALL } cleanup;
+static volatile enum { USB_CLOSED, USB_NO_CLEANUP, USB_STOP_TX, USB_CLOSE_ALL } cleanup;
 enum { MSC_NORMAL = 0, MSC_HALT_IN = 1, MSC_HALT_OUT = 2, MSC_WAIT_RESET = 4 };
 static volatile uint8_t msc_recovery;
 static volatile uint8_t retry_mask;
@@ -234,6 +234,12 @@ static struct usbd_endpoint winusb_in = { .ep_addr = 0, .ep_cb = winusb_in_callb
 #endif
 
 static bool open_ep(uint8_t busid, uint8_t ep, uint8_t type, uint16_t mps) {
+    /* SET_INTERFACE may have already reopened the endpoint. */
+    const uintptr_t USBx_BASE = g_usbdev_bus[busid].reg_base;
+    const unsigned idx = ep & 0x7fU;
+    if (ep & 0x80U) {
+        if (USBx_INEP(idx)->DIEPCTL & USB_OTG_DIEPCTL_USBAEP) return true;
+    } else if (USBx_OUTEP(idx)->DOEPCTL & USB_OTG_DOEPCTL_USBAEP) return true;
     const struct usb_endpoint_descriptor desc = {
         .bEndpointAddress = ep, .bmAttributes = type, .wMaxPacketSize = mps,
     };
@@ -261,7 +267,51 @@ static bool open_bulk(uint8_t busid, uint8_t out, uint8_t in) {
            open_ep(busid, in, USB_ENDPOINT_TYPE_BULK, USB_PACKET_SIZE);
 }
 
+static void pause_tx(uint8_t ep) {
+    const uintptr_t USBx_BASE = g_usbdev_bus[USB_BUS_ID].reg_base;
+    const uint8_t idx = ep & 0x7fU;
+    USBx_DEVICE->DIEPEMPMSK &= ~(1UL << idx);
+    USBx_DEVICE->DAINTMSK &= ~(1UL << idx);
+    USBx_INEP(idx)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+}
+
+static bool stop_tx(uint8_t ep) {
+    const uintptr_t USBx_BASE = g_usbdev_bus[USB_BUS_ID].reg_base;
+    USB_OTG_GlobalTypeDef *const usb = (USB_OTG_GlobalTypeDef *) USBx_BASE;
+    const uint8_t idx = ep & 0x7fU;
+    USB_OTG_INEndpointTypeDef *const in = USBx_INEP(idx);
+
+    /* Cancel IN without resetting the PID or HALT on resume. */
+    if (in->DIEPCTL & USB_OTG_DIEPCTL_EPENA) {
+        if (!(in->DIEPINT & USB_OTG_DIEPINT_INEPNE)) return false;
+        in->DIEPCTL |= USB_OTG_DIEPCTL_SNAK | USB_OTG_DIEPCTL_EPDIS;
+        if ((in->DIEPCTL & USB_OTG_DIEPCTL_EPENA) || !(in->DIEPINT & USB_OTG_DIEPINT_EPDISD)) return false;
+    }
+    if (in->DIEPINT & USB_OTG_DIEPINT_EPDISD) {
+        if ((usb->GRSTCTL & (USB_OTG_GRSTCTL_AHBIDL | USB_OTG_GRSTCTL_TXFFLSH)) != USB_OTG_GRSTCTL_AHBIDL)
+            return false;
+        usb->GRSTCTL = USB_OTG_GRSTCTL_TXFFLSH | ((uint32_t) idx << USB_OTG_GRSTCTL_TXFNUM_Pos);
+        unsigned polls = 256;
+        while (usb->GRSTCTL & USB_OTG_GRSTCTL_TXFFLSH) {
+            if (--polls == 0) return false;
+        }
+    }
+    in->DIEPINT = USB_OTG_DIEPINT_XFRC | USB_OTG_DIEPINT_EPDISD;
+    if (in->DIEPCTL & USB_OTG_DIEPCTL_USBAEP) USBx_DEVICE->DAINTMSK |= 1UL << idx;
+    return true;
+}
+
 static bool prepare_bulk(uint8_t busid, uint8_t out, uint8_t in, uint8_t event) {
+    if (event == USBD_EVENT_RESET) return true;
+    /* A new configuration can reuse an enabled IN endpoint with a pending FIFO interrupt. */
+    const uintptr_t USBx_BASE = g_usbdev_bus[busid].reg_base;
+    const unsigned idx = in & 0x7fU;
+    if ((USBx_INEP(idx)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) || (USBx_DEVICE->DIEPEMPMSK & (1UL << idx))) {
+        pause_tx(in);
+        if (!stop_tx(in)) return false;
+    }
+    USBx_INEP(idx)->DIEPINT = USB_OTG_DIEPINT_XFRC;
+    USBx_OUTEP(out)->DOEPINT = USB_OTG_DOEPINT_XFRC;
     return event != USBD_EVENT_SET_INTERFACE || open_bulk(busid, out, in);
 }
 
@@ -282,11 +332,11 @@ static void cdc_event(uint8_t busid, cdc_channel_t *channel, uint8_t event) {
     channel->ready = false;
     channel->session++;
     if (event == USBD_EVENT_ERROR || event == USBD_EVENT_DISCONNECTED || event == USBD_EVENT_DEINIT) return;
-    cdc_reset(channel);
     if (!prepare_bulk(busid, channel->out.ep_addr, channel->in.ep_addr, event)) {
         retry_interface((uint8_t) (2U * (channel - cdc_channels) + 1U));
         return;
     }
+    cdc_reset(channel);
     if (event == USBD_EVENT_CONFIGURED || event == USBD_EVENT_SET_INTERFACE) {
         channel->rx_active = 0;
         channel->ready = usbd_ep_start_read(busid, channel->out.ep_addr,
@@ -299,11 +349,11 @@ static void cdc_event(uint8_t busid, cdc_channel_t *channel, uint8_t event) {
 static void win_event(uint8_t busid, uint8_t event) {
     win_ready = false;
     if (event == USBD_EVENT_ERROR || event == USBD_EVENT_DISCONNECTED || event == USBD_EVENT_DEINIT) return;
-    winusb_tx_state = USB_TX_IDLE;
     if (!prepare_bulk(busid, win_out, win_in, event)) {
         retry_interface((uint8_t) (2U * active.cdc_count));
         return;
     }
+    winusb_tx_state = USB_TX_IDLE;
     if (event == USBD_EVENT_CONFIGURED || event == USBD_EVENT_SET_INTERFACE) {
         winusb_rx_active = 0;
         win_ready = usbd_ep_start_read(busid, win_out, winusb_rx_buffer[0], BSP_USB_WINUSB_REQUEST_SIZE) == 0;
@@ -398,11 +448,7 @@ static void interface_event(uint8_t busid, uint8_t event, void *arg) {
 static void suspend_tx(uint8_t ep, usb_tx_state_e *tx) {
     if (*tx == USB_TX_IDLE) return;
     /* Resume may precede the next poll. Stop FIFO writes and IN tokens now. */
-    const uintptr_t USBx_BASE = USB_OTG_HS_PERIPH_BASE;
-    const uint8_t idx = ep & 0x7fU;
-    USBx_DEVICE->DIEPEMPMSK &= ~(1UL << idx);
-    USBx_DEVICE->DAINTMSK &= ~(1UL << idx);
-    USBx_INEP(idx)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+    pause_tx(ep);
     *tx = USB_TX_STOPPING;
     cleanup = USB_STOP_TX;
 }
@@ -428,7 +474,7 @@ static void event_handler(uint8_t busid, uint8_t event) {
         event != USBD_EVENT_DEINIT) return;
     if (event == USBD_EVENT_CONFIGURED || event == USBD_EVENT_RESET) {
         const unsigned long state = bsp_sys_enter_critical();
-        cleanup = USB_NO_CLEANUP;
+        cleanup = event == USBD_EVENT_RESET ? USB_CLOSED : USB_NO_CLEANUP;
         msc_recovery = MSC_NORMAL;
         retry_mask = 0;
         bsp_sys_exit_critical(state);
@@ -817,32 +863,30 @@ static bool rearm_interface(uint8_t intf) {
     return true;
 }
 
-static bool stop_tx(uint8_t ep) {
-    const uintptr_t USBx_BASE = USB_OTG_HS_PERIPH_BASE;
-    const uint8_t idx = ep & 0x7fU;
-    if (dwc2_stop_in_ep(USB_BUS_ID, idx) != 0) {
-        cleanup = USB_STOP_TX;
-        return false;
-    }
-    if (USBx_INEP(idx)->DIEPCTL & USB_OTG_DIEPCTL_USBAEP) USBx_DEVICE->DAINTMSK |= 1UL << idx;
-    return true;
-}
-
 void usb_poll_endpoints(bool from_timer) {
-    if (cleanup == USB_NO_CLEANUP && retry_mask == 0) return;
-    if (!initialized || (from_timer && active.disk) || bsp_sys_in_isr()) return;
+    if (cleanup == USB_CLOSED || !initialized || (from_timer && active.disk) || bsp_sys_in_isr()) return;
 
     /* Mask both OTG_HS IRQ (priority 5) and preempting tasks touching shared DWC2 registers. */
     const unsigned long state = bsp_sys_enter_critical();
+    const bool configured = usb_device_is_configured(USB_BUS_ID);
+
+    /* SET_CONFIGURATION(0) may clear the configuration without a disconnect event. */
+    if (!configured && (cleanup == USB_NO_CLEANUP || cleanup == USB_STOP_TX))
+        event_handler(USB_BUS_ID, USBD_EVENT_DISCONNECTED);
 
     if (cleanup == USB_STOP_TX) {
         cleanup = USB_NO_CLEANUP;
         for (uint8_t i = 0; i < active.cdc_count; ++i) {
             cdc_channel_t *const channel = &cdc_channels[i];
-            if (channel->tx_state == USB_TX_STOPPING && stop_tx(channel->in.ep_addr)) cdc_reset(channel);
+            if (channel->tx_state != USB_TX_STOPPING) continue;
+            if (stop_tx(channel->in.ep_addr)) cdc_reset(channel);
+            else cleanup = USB_STOP_TX;
         }
 #if USB_WINUSB_ENABLE
-        if (winusb_tx_state == USB_TX_STOPPING && stop_tx(win_in)) winusb_tx_state = USB_TX_IDLE;
+        if (winusb_tx_state == USB_TX_STOPPING) {
+            if (stop_tx(win_in)) winusb_tx_state = USB_TX_IDLE;
+            else cleanup = USB_STOP_TX;
+        }
 #endif
     } else if (cleanup == USB_CLOSE_ALL) {
         const bool keep_msc = msc_recovery != MSC_NORMAL && !(retry_mask & (1U << msc_intf()));
@@ -852,19 +896,19 @@ void usb_poll_endpoints(bool from_timer) {
             if (active.winusb) winusb_tx_state = USB_TX_IDLE;
 #endif
             if (active.disk) usb_msc_cancel();
-            cleanup = USB_NO_CLEANUP;
+            cleanup = configured ? USB_NO_CLEANUP : USB_CLOSED;
             retry_mask = 0;
-            if (usb_device_is_configured(USB_BUS_ID)) {
+            if (configured) {
                 const uint8_t count = msc_intf() + (active.disk && !keep_msc);
                 retry_mask = (uint8_t) ((1U << count) - 1U);
             }
         }
     }
 
-    if (cleanup != USB_CLOSE_ALL && !usb_device_is_suspend(USB_BUS_ID) && usb_device_is_configured(USB_BUS_ID)) {
+    if (retry_mask && cleanup != USB_CLOSE_ALL && configured && !usb_device_is_suspend(USB_BUS_ID)) {
         const uint8_t pending = retry_mask;
         retry_mask = 0;
-        for (uint8_t intf = 0; pending && intf < 8; ++intf) {
+        for (uint8_t intf = 0; intf < 8; ++intf) {
             if ((pending & (1U << intf)) && !rearm_interface(intf))
                 retry_mask |= (uint8_t) (1U << intf);
         }

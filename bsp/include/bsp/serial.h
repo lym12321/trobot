@@ -42,7 +42,8 @@ typedef void (*bsp_serial_callback_t)(bsp_serial_t port, const uint8_t *data, si
 bsp_status_t bsp_serial_send_async(bsp_serial_t port, const uint8_t *data, size_t len);
 /* Register one RX owner per port during initialization. CDC registration can precede enumeration. */
 bsp_status_t bsp_serial_set_callback(bsp_serial_t port, bsp_serial_callback_t callback);
-/* Compare across RX chunks. CDC changes on bus reset, configuration or data-interface restart. */
+/* Compare across RX chunks. A bus reset, configuration, data-interface restart or suspend
+ * changes the CDC session. Discard partial frames when it changes. */
 uint32_t bsp_serial_session(bsp_serial_t port);
 
 #ifdef __cplusplus
