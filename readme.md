@@ -8,7 +8,7 @@
 ## 快速开始
 
 ```sh
-git clone --branch dev --recurse-submodules https://github.com/lym12321/trobot.git
+git clone --recurse-submodules https://github.com/lym12321/trobot.git
 cd trobot
 ```
 
@@ -56,5 +56,5 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 
 ```sh
 git submodule add -f https://github.com/lym12321/tr_comp_cmsis_dsp.git components/cmsis-dsp
-git submodule add -f -b dev https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
+git submodule add -f https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
 ```
