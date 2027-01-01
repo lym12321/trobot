@@ -21,6 +21,9 @@ uint8_t bsp_sys_in_isr(void);
  */
 void bsp_sys_reset(void);
 
+/** 芯片 UID，依次为三个小端 32 位字。 */
+void bsp_sys_uid(uint8_t uid[12]);
+
 /**
  * 进入临界区
  * @return state, 在 exit 时需传入

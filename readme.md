@@ -52,9 +52,12 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 
 ### 可选组件
 
-按需添加 CMSIS-DSP 或 RoboMaster 裁判系统组件，再运行 `cmake --preset Debug`。
+按需选择下列组件，添加后重新运行 `cmake --preset Debug`。
 
 ```sh
 git submodule add -f https://github.com/lym12321/tr_comp_cmsis_dsp.git components/cmsis-dsp
 git submodule add -f https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
+git submodule add -f https://github.com/lym12321/tr_comp_bridge.git components/bridge
 ```
+
+需要通过 `trobotd` 收发数据或测量链路带宽时，添加 Bridge。示例固件默认通过 USB Bulk 发布 `test` 并接收 `rx_test`，也可以[切换到 CDC 或 UART7](docs/board-debug.md#选择-usb-接口)。

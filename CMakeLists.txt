@@ -33,7 +33,6 @@ set_property(CACHE TROBOT_USB_CDC_COUNT PROPERTY STRINGS 0 1 2 3)
 if(NOT TROBOT_USB_CDC_COUNT MATCHES "^[0-3]$")
     message(FATAL_ERROR "TROBOT_USB_CDC_COUNT must be between 0 and 3")
 endif()
-option(TROBOT_USB_WINUSB "Enable the USB WinUSB transport" ON)
 
 # Enable CMake support for ASM and C languages
 enable_language(C CXX ASM)

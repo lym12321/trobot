@@ -41,6 +41,11 @@ void bsp_sys_reset(void) {
     NVIC_SystemReset();
 }
 
+void bsp_sys_uid(uint8_t uid[12]) {
+    const uint32_t words[] = {HAL_GetUIDw0(), HAL_GetUIDw1(), HAL_GetUIDw2()};
+    memcpy(uid, words, sizeof(words));
+}
+
 UBaseType_t bsp_sys_enter_critical(void) {
     if (bsp_sys_in_isr()) return taskENTER_CRITICAL_FROM_ISR();
     taskENTER_CRITICAL();

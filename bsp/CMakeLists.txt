@@ -47,10 +47,7 @@ target_include_directories(bsp
     PRIVATE ${CHERRYUSB_DIR}/port/dwc2
 )
 
-target_compile_definitions(bsp PUBLIC
-    USB_CDC_COUNT=${TROBOT_USB_CDC_COUNT}
-    USB_WINUSB_ENABLE=$<BOOL:${TROBOT_USB_WINUSB}>
-)
+target_compile_definitions(bsp PUBLIC USB_CDC_COUNT=${TROBOT_USB_CDC_COUNT})
 
 target_link_libraries(bsp
     PUBLIC stm32cubemx m

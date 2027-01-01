@@ -2,6 +2,10 @@
 // Created by fish on 2025/9/13.
 //
 
+#ifdef TROBOT_BRIDGE
+#include "bridge/serial.h"
+#include "bridge/usb.h"
+#endif
 #include "bsp/bsp.h"
 #include "bsp/imu.h"
 #include "bsp/led.h"
@@ -26,7 +30,9 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     if (bsp_user_key_pressed()) {
         os::task::sleep(10);
         if (bsp_user_key_pressed()) {
-            const bsp_usb_config_t usb{.cdc_count = 1, .winusb = false, .disk = logger::prepare_log_disk()};
+            bsp_usb_config_t usb{};
+            usb.cdc_count = 1;
+            usb.disk = logger::prepare_log_disk();
             const bool usb_ok = bsp_usb_init(&usb) == BSP_STATUS_OK;
             if (bsp_led_init() == BSP_STATUS_OK) {
                 bsp_led_set(usb_ok ? 0 : 50, 0, usb_ok ? 50 : 0);
@@ -39,9 +45,14 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
             }
         }
     }
-    constexpr bsp_usb_config_t usb{
-        .cdc_count = BSP_USB_CDC_COUNT, .winusb = USB_WINUSB_ENABLE != 0, .disk = nullptr
-    };
+    bsp_usb_config_t usb{};
+    usb.cdc_count = BSP_USB_CDC_COUNT;
+#if defined(TROBOT_BRIDGE_PORT_USB)
+    usb.winusb = true;
+    usb.winusb_name = "trobot bridge";
+#elif defined(TROBOT_BRIDGE_PORT_CDC)
+    usb.cdc0_name = "trobot bridge";
+#endif
     uint32_t hw_failed = bsp_hw_init(&usb);
 
     if ((hw_failed & BSP_HW_IMU) != 0) {
@@ -76,6 +87,15 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     // logger::register_terminal_commands();
     // ins::register_terminal_commands();
     // music::register_terminal_commands();
+
+#if defined(TROBOT_BRIDGE_PORT_USB)
+    BSP_ASSERT(bridge::init("board", bridge::usb));
+#elif defined(TROBOT_BRIDGE_PORT_CDC)
+    BSP_ASSERT(bridge::init("board", bridge::serial(E_USB_CDC_0)));
+#elif defined(TROBOT_BRIDGE_PORT_UART7)
+    BSP_ASSERT(bridge::init("board", bridge::serial(E_UART_7)));
+#endif
+
     while (!ins::ready()) {
         if (ins::calibration_status().state == ins::calibration_state_e::FAILED) {
             bsp_led_set(50, 0, 0);

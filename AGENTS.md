@@ -136,7 +136,7 @@ Do not rewrite or restructure code speculatively. Follow the existing intent, na
 
 - **URL protocol**: Submodule URLs in `.gitmodules` MUST use HTTPS, never SSH.
 - **Local iteration**: commit only the submodule (`components/<name>`); do NOT sync the trobot superproject. Avoids noise commits like `chore(<name>): update submodule`.
-- **Remote push**: after pushing the submodule, MUST update the submodule pointer in trobot (`git add components/<name>`, commit, push). The remote depends on the pointer to resolve the submodule version.
+- **Remote push**: after pushing a required submodule, update its pointer in trobot (`git add components/<name>`, commit, push). Bridge is optional. Push `components/bridge` independently and update its pointer only when explicitly requested.
 
 ### Default Configuration in main.cc
 
