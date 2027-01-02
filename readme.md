@@ -42,7 +42,7 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 以底盘控制为例，参照 [`example_task`](app/task/example_task.cc) 的创建流程添加独立任务。
 
 1. 新建 `app/task/chassis_task.cc`，在 `void chassis_task(void *)` 中编写控制循环。
-2. 在 [main.cc](app/main/main.cc) 中声明 `chassis_task`，由 `app_entrance()` 调用 `os::task::create()` 创建任务。
+2. 在 [main.cc](app/main/main.cc) 中声明 `chassis_task`，然后在 `init_app()` 中调用 `os::task::create()` 创建任务。
 
 | 目录 | 内容 |
 | --- | --- |

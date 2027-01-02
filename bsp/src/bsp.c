@@ -10,6 +10,7 @@
 #include "bsp/imu.h"
 #include "bsp/led.h"
 #include "bsp/buzzer.h"
+#include "bsp/time.h"
 
 #include "iwdg.h"
 #include "main.h"
@@ -78,6 +79,7 @@ bool bsp_user_key_pressed(void) {
 }
 
 uint32_t bsp_hw_init(const bsp_usb_config_t *usb) {
+    bsp_dwt_init();
     bsp_segger_trace_init();
 
     uint32_t failed = 0;

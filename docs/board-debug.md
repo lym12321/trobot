@@ -82,7 +82,7 @@ C 和 C++ 调用者都必须传入配置对象的地址。传入全零配置可�
 
 ## 在串口或 USB CDC 上查看告警
 
-默认固件将 `WARNING` 和 `ERROR` 写入板载 Flash。要同时查看实时输出，在 `app_entrance()` 中的 `ins::init()` 之前加上下面这行。使用 CDC 版 Bridge 时，CDC 0 已被占用，调试请另选空闲端口。使用硬件串口时，把两个示例中的 `E_USB_CDC_0` 都换成 `E_UART_1`。[应用入口](../app/main/main.cc)
+默认固件将 `WARNING` 和 `ERROR` 写入板载 Flash。要同时查看实时输出，在 `init_components()` 中的 `ins::init()` 之前加上下面这行。使用 CDC 版 Bridge 时，CDC 0 已被占用，调试请另选空闲端口。使用硬件串口时，把两个示例中的 `E_USB_CDC_0` 都换成 `E_UART_1`。[应用入口](../app/main/main.cc)
 
 ```cpp
 logger::init(E_USB_CDC_0, logger::INFO);
