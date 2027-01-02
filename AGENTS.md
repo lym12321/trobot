@@ -136,11 +136,11 @@ Do not rewrite or restructure code speculatively. Follow the existing intent, na
 
 - **URL protocol**: Submodule URLs in `.gitmodules` MUST use HTTPS, never SSH.
 - **Local iteration**: commit only the submodule (`components/<name>`); do NOT sync the trobot superproject. Avoids noise commits like `chore(<name>): update submodule`.
-- **Remote push**: after pushing a required submodule, update its pointer in trobot (`git add components/<name>`, commit, push). Bridge is optional. Push `components/bridge` independently and update its pointer only when explicitly requested.
+- **Remote push**: after pushing a required submodule, update its pointer in trobot (`git add components/<name>`, commit, push).
 
 ### Example Firmware
 
-Keep `app/task/example_task.cc` as an empty task template. Optional components must not register demo channels or generate test traffic by default.
+Keep `app/task/example_task.cc` as an empty task template. Components must not register demo channels or generate test traffic by default.
 
 Do not stage, commit, or push example firmware or changes to `app/task/example_task.cc` unless the user explicitly requests their inclusion. A general request to commit or push does not include them.
 

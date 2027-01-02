@@ -22,3 +22,6 @@
 [submodule "bsp/third_party/cherryusb"]
 	path = bsp/third_party/cherryusb
 	url = https://github.com/lym12321/CherryUSB.git
+[submodule "components/bridge"]
+	path = components/bridge
+	url = https://github.com/lym12321/tr_comp_bridge.git

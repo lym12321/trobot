@@ -54,7 +54,9 @@ detach
 
 ## 选择 USB 接口
 
-普通启动默认启用一个 CDC 端口。添加 [Bridge 组件](../readme.md#可选组件) 后，默认再启用 WinUSB，通过 USB Bulk 通信。CMake 选项 `TROBOT_BRIDGE_PORT` 可设为 `USB`、`CDC`（CDC 0）或 `UART7`。后两种配置只启用指定数量的 CDC。只有承载 Bridge 的 USB 接口使用 `trobot bridge` 标识，Linux 上的 `trobotd` 由此自动挂载。
+普通启动时，Bridge 默认通过 USB Bulk 通信，另有一个 CDC 端口可用于调试。Linux 上的 `trobotd` 根据 USB 接口名 `trobot bridge` 自动挂载设备。
+
+要改用串口，在 [ports.h](../app/main/ports.h) 中包含 `bridge/serial.h`，移除 `.winusb` 和 `.winusb_name`，将 `bridge::usb` 改为 `bridge::serial{E_UART_7}` 或 `bridge::serial{E_USB_CDC_0}`。使用 CDC 0 时，至少启用一个 CDC 端口，并设置 `.cdc_name = {"trobot bridge"}`。
 
 CMake 选项 `TROBOT_USB_CDC_COUNT` 指定普通启动的 CDC 端口数（0 到 3，默认 1）。[端口配置](../app/main/ports.h) 中的 `.winusb` 控制 WinUSB，`.cdc_name[i]` 指定第 i 路 CDC 的接口名，默认是 `trobot cdc`。下面的调用只启用一个 CDC 端口。
 
@@ -64,7 +66,7 @@ usb.cdc_count = 1;
 uint32_t hw_failed = bsp_hw_init(&usb);
 ```
 
-C 和 C++ 调用者都必须传入配置对象的地址。传入全零配置可关闭 USB。首次初始化后，切换组合需要复位。
+C 和 C++ 调用者都必须传入配置对象的地址。传入全零配置可关闭 USB。关闭 WinUSB 时，需将 Bridge 切换到串口或移除 `app::init_bridge()` 调用。首次初始化后，切换组合需要复位。
 
 维护启动直接调用 `bsp_usb_init(&usb)`，只启用 CDC 0 和只读日志盘。即使普通启动的 CDC 端口数设为 0，固件也为维护模式预留一个端口。接入自定义磁盘时，磁盘描述和上下文需在连接和重连期间保持有效，由一个任务周期调用 `bsp_usb_poll()`，每次最多读取一个 512 字节扇区。
 

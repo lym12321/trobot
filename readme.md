@@ -33,6 +33,8 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 
 看到 `Verified OK` 后，将开发板静置至少 5 秒。启动完成时蜂鸣器连响两声，RGB 灯开始渐变。
 
+用 USB 连接运行 `trobotd` 的上位机，执行 `trobot list` 即可看到 `board`。[Bridge](https://github.com/lym12321/tr_comp_bridge) 默认使用 USB Bulk，也可以[切换到 CDC 或 UART7](docs/board-debug.md#选择-usb-接口)。收发通道由应用定义。
+
 ## 应用开发
 
 应用层使用 C++23。CMake 会自动编译 `app/` 下的 `.c`、`.cc` 和 `.cpp` 文件。
@@ -57,7 +59,4 @@ openocd -f config/stlink.cfg -c "program build/Debug/trobot.elf reset exit"
 ```sh
 git submodule add -f https://github.com/lym12321/tr_comp_cmsis_dsp.git components/cmsis-dsp
 git submodule add -f https://github.com/lym12321/tr_comp_robomaster.git components/robomaster
-git submodule add -f https://github.com/lym12321/tr_comp_bridge.git components/bridge
 ```
-
-需要与上位机通信或测量链路带宽时，添加 Bridge。默认使用 USB Bulk，也可以[切换到 CDC 或 UART7](docs/board-debug.md#选择-usb-接口)。收发通道由应用定义。
