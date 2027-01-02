@@ -1,12 +1,12 @@
-#include "chassis/solver.h"
+#include "power/solver.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace robot::chassis {
+namespace power {
 namespace {
     // 在 [lo, hi] 中找最大的可行比例，允许一次项为负。
-    std::optional<float> solve(power_curve_t p, float lo, float hi) {
+    std::optional<float> solve_interval(curve_t p, float lo, float hi) {
         if (p.power(hi) <= 0) return hi;
         if (p.a == 0) {
             if (p.b <= 0 || p.power(lo) > 0) return std::nullopt;
@@ -25,7 +25,7 @@ namespace {
         float hi = 1.f;
         while (hi > 0) {
             float lo = 0;
-            power_curve_t sum{0, 0, -budget};
+            curve_t sum{0, 0, -budget};
             for (const auto &r : requests) {
                 const float offset = yaw_only ? 0 : yaw_scale * r.yaw;
                 const float slope = yaw_only ? r.yaw : r.drive;
@@ -47,15 +47,15 @@ namespace {
                 sum.b += (2.f * r.curve.a * x + r.curve.b) * dx;
                 sum.c += r.curve.power(x);
             }
-            if (auto scale = solve(sum, lo, hi)) return scale;
+            if (auto scale = solve_interval(sum, lo, hi)) return scale;
             hi = lo;
         }
         return std::nullopt;
     }
 }
 
-std::optional<allocation_t> solve_power(std::span<const request_t> requests, float budget_w,
-                                        std::span<int16_t> outputs) {
+std::optional<allocation_t> solve(std::span<const request_t> requests, float budget_w,
+                                  std::span<int16_t> outputs) {
     if (requests.empty() || requests.size() != outputs.size() || !std::isfinite(budget_w) || budget_w < 0)
         return std::nullopt;
 

@@ -7,13 +7,13 @@
 #include <optional>
 #include <span>
 
-#include "chassis/solver.h"
 #include "motor/dji.h"
+#include "power/solver.h"
 
-namespace robot::chassis {
+namespace power {
     /// N 个等长计量周期。每周期结束后记录一次母线功率，延迟测量可覆盖对应的预测值。
     template <size_t N>
-    class power_window {
+    class window {
         static_assert(N > 0);
     public:
         [[nodiscard]] bool record(float watts) {
@@ -61,9 +61,9 @@ namespace robot::chassis {
     };
 
     /// 在任务中为最多 DJI_MOTOR_LIMIT 台已使能电机逐个提交目标。失效或预算无解时全组清零。
-    [[nodiscard]] inline std::optional<allocation_t> apply_power(std::span<const wheel_t> wheels,
-                                                               float budget_w, uint32_t now_ms,
-                                                               uint32_t feedback_timeout_ms) {
+    [[nodiscard]] inline std::optional<allocation_t> apply(std::span<const wheel_t> wheels,
+                                                           float budget_w, uint32_t now_ms,
+                                                           uint32_t feedback_timeout_ms) {
         auto stop = [&]() -> std::optional<allocation_t> {
             for (const auto &wheel : wheels) wheel.motor.update(0);
             return std::nullopt;
@@ -81,7 +81,7 @@ namespace robot::chassis {
             const float limit = wheel.motor.limit_output(32767.f);
             requests[i] = {{curve->a, curve->b, curve->c}, limit, wheel.drive, wheel.yaw};
         }
-        const auto result = solve_power(requests, budget_w, std::span(output).first(wheels.size()));
+        const auto result = solve(requests, budget_w, std::span(output).first(wheels.size()));
         if (!result) return stop();
         for (size_t i = 0; i < wheels.size(); ++i) wheels[i].motor.update(output[i]);
         return result;
