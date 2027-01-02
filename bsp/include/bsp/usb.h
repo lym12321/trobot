@@ -56,6 +56,9 @@ void bsp_usb_cdc_set_tx_callback(uint8_t index, bsp_usb_tx_callback_t callback);
 
 /* Keep the 4-byte-aligned TX buffer valid and unchanged until bsp_usb_winusb_tx_busy() is false. */
 bsp_status_t bsp_usb_winusb_send(const uint8_t *data, uint16_t len);
+/* Same buffer lifetime as send(). A stream may defer the terminating short packet.
+ * Finish with end=true, using (NULL, 0, true) if the last full block is already sent. */
+bsp_status_t bsp_usb_winusb_write(const uint8_t *data, uint16_t len, bool end);
 bool bsp_usb_winusb_tx_busy(void);
 /* Returns OFFLINE if USB was initialized without WinUSB.
  * The RX pointer is valid only for the duration of this ISR callback. */

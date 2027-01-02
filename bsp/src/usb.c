@@ -15,7 +15,7 @@
 #include "usbd_core.h"
 
 enum { USB_BUS_ID = 0, USB_PACKET_SIZE = 64 };
-enum { USB_RX_FIFO_WORDS = 5 + 8 + 64 / 4 + 1 + 2 * 8 + 1, USB_TX_FIFO_WORDS = 64 / 4 };
+enum { USB_RX_FIFO_WORDS = 5 + 8 + USB_PACKET_SIZE / 4 + 1 + 2 * 8 + 1 };
 
 enum { CDC_CAPACITY = USB_CDC_COUNT > 0 ? USB_CDC_COUNT : 1 };
 static bsp_usb_config_t active;
@@ -68,12 +68,17 @@ static bool ep_supported(const struct dwc2_hw_params *hw, uint8_t ep) {
         ((hw->dev_ep_dirs >> (2U * idx)) & (ep & 0x80U ? 2U : 1U)) == 0;
 }
 
+static uint16_t tx_fifo_words(uint8_t ep) {
+    /* Seven packets minimized TXFE interrupts on the H723 with the half-empty threshold. */
+    const unsigned packets = active.winusb && ep == (win_in & 0x7fU) ? 7U : 1U;
+    return packets * (USB_PACKET_SIZE / 4U);
+}
+
 static bool validate_fifo(void) {
     struct dwc2_hw_params hw;
     dwc2_get_hwparams(USB_OTG_HS_PERIPH_BASE, &hw);
     if (2U * active.cdc_count + active.winusb + (active.disk != NULL) > hw.num_dev_in_eps ||
         !hw.en_multiple_tx_fifo || !hw.enable_dynamic_fifo ||
-        USB_RX_FIFO_WORDS + USB_TX_FIFO_WORDS * (last_in + 1U) > hw.total_fifo_size ||
         (USB_OTG_HS->GRXFSIZ & 0xFFFFU) < USB_RX_FIFO_WORDS) return false;
     for (uint8_t i = 0; i < active.cdc_count; i++) {
         if (!ep_supported(&hw, CDC_OUT_EP(i)) || !ep_supported(&hw, CDC_IN_EP(i)) ||
@@ -81,12 +86,15 @@ static bool validate_fifo(void) {
     }
     if (active.winusb && (!ep_supported(&hw, win_out) || !ep_supported(&hw, win_in))) return false;
     if (active.disk && (!ep_supported(&hw, msc_out) || !ep_supported(&hw, msc_in))) return false;
+    uint32_t total = USB_RX_FIFO_WORDS;
     for (uint8_t ep = 0; ep <= last_in; ep++) {
         const uint32_t size = ep == 0 ? USB_OTG_HS->DIEPTXF0_HNPTXFSIZ >> 16U
                                       : USB_OTG_HS->DIEPTXF[ep - 1U] >> 16U;
-        if (size < USB_TX_FIFO_WORDS) return false;
+        const uint16_t words = tx_fifo_words(ep);
+        if (size < words) return false;
+        total += words;
     }
-    return true;
+    return total <= hw.total_fifo_size;
 }
 
 typedef struct {
@@ -187,7 +195,7 @@ static void cdc_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes) {
 
 static bool win_ready;
 static USB_MEM_ALIGNX uint8_t winusb_rx_buffer[2][BSP_USB_WINUSB_REQUEST_SIZE];
-static uint16_t winusb_tx_length;
+static bool winusb_zlp;
 static uint8_t winusb_rx_active;
 static uint32_t winusb_session;
 static usb_tx_state_e winusb_tx_state;
@@ -224,9 +232,7 @@ static void winusb_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes) {
     (void) nbytes;
     if (!win_ready) return;
     const unsigned long state = bsp_sys_enter_critical();
-    const bool send_zlp = winusb_tx_state == USB_TX_ACTIVE &&
-        winusb_tx_length % USB_PACKET_SIZE == 0;
-    if (send_zlp) {
+    if (winusb_tx_state == USB_TX_ACTIVE && winusb_zlp) {
         winusb_tx_state = usbd_ep_start_write(USB_BUS_ID, ep, NULL, 0) == 0
             ? USB_TX_ZLP : USB_TX_IDLE;
     } else {
@@ -787,8 +793,16 @@ bsp_status_t bsp_usb_cdc_printf(const char *fmt, ...) {
 }
 
 bsp_status_t bsp_usb_winusb_send(const uint8_t *data, uint16_t len) {
-    if (data == NULL || len == 0 || len > BSP_USB_WINUSB_RESPONSE_SIZE ||
-        ((uintptr_t) data & 3U) != 0U) return BSP_STATUS_ERROR;
+    if (!len) return BSP_STATUS_ERROR;
+    return bsp_usb_winusb_write(data, len, true);
+}
+
+bsp_status_t bsp_usb_winusb_write(const uint8_t *data, uint16_t len, bool end) {
+    if (len == 0) {
+        if (data != NULL || !end) return BSP_STATUS_ERROR;
+    } else if (data == NULL || len > BSP_USB_WINUSB_RESPONSE_SIZE || ((uintptr_t) data & 3U) != 0U) {
+        return BSP_STATUS_ERROR;
+    }
     const unsigned long state = bsp_sys_enter_critical();
     if (!win_ready || winusb_tx_state == USB_TX_STOPPING ||
         !usb_device_is_configured(USB_BUS_ID) || usb_device_is_suspend(USB_BUS_ID)) {
@@ -803,7 +817,7 @@ bsp_status_t bsp_usb_winusb_send(const uint8_t *data, uint16_t len) {
         bsp_sys_exit_critical(state);
         return BSP_STATUS_ERROR;
     }
-    winusb_tx_length = len;
+    winusb_zlp = end && len && len % USB_PACKET_SIZE == 0;
     winusb_tx_state = USB_TX_ACTIVE;
     bsp_sys_exit_critical(state);
     return BSP_STATUS_OK;
@@ -938,7 +952,7 @@ void usb_poll_endpoints(bool from_timer) {
 void dwc2_get_user_fifo_config(uint32_t reg_base, struct usb_dwc2_user_fifo_config *config) {
     (void) reg_base;
     *config = (struct usb_dwc2_user_fifo_config) { .device_rx_fifo_size = USB_RX_FIFO_WORDS };
-    for (uint8_t ep = 0; ep <= last_in; ep++) config->device_tx_fifo_size[ep] = USB_TX_FIFO_WORDS;
+    for (uint8_t ep = 0; ep <= last_in; ep++) config->device_tx_fifo_size[ep] = tx_fifo_words(ep);
 }
 
 void usbd_cdc_acm_set_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_coding *coding) {
