@@ -60,4 +60,4 @@ git submodule add -f https://github.com/lym12321/tr_comp_robomaster.git componen
 git submodule add -f https://github.com/lym12321/tr_comp_bridge.git components/bridge
 ```
 
-需要通过 `trobotd` 收发数据或测量链路带宽时，添加 Bridge。示例固件默认通过 USB Bulk 发布 `test` 并接收 `rx_test`，也可以[切换到 CDC 或 UART7](docs/board-debug.md#选择-usb-接口)。
+需要与上位机通信或测量链路带宽时，添加 Bridge。默认使用 USB Bulk，也可以[切换到 CDC 或 UART7](docs/board-debug.md#选择-usb-接口)。收发通道由应用定义。

@@ -54,7 +54,7 @@ detach
 
 ## 选择 USB 接口
 
-普通启动默认启用一个 CDC 端口。添加 [Bridge 组件](../readme.md#可选组件) 后，示例应用默认再启用 WinUSB，通过 USB Bulk 通信。CMake 选项 `TROBOT_BRIDGE_PORT` 可设为 `USB`、`CDC`（CDC 0）或 `UART7`。后两种配置只启用指定数量的 CDC。只有承载 Bridge 的 USB 接口使用 `trobot bridge` 标识，Linux 上的 `trobotd` 由此自动挂载。
+普通启动默认启用一个 CDC 端口。添加 [Bridge 组件](../readme.md#可选组件) 后，默认再启用 WinUSB，通过 USB Bulk 通信。CMake 选项 `TROBOT_BRIDGE_PORT` 可设为 `USB`、`CDC`（CDC 0）或 `UART7`。后两种配置只启用指定数量的 CDC。只有承载 Bridge 的 USB 接口使用 `trobot bridge` 标识，Linux 上的 `trobotd` 由此自动挂载。
 
 CMake 选项 `TROBOT_USB_CDC_COUNT` 指定普通启动的 CDC 端口数（0 到 3，默认 1）。WinUSB 由传给 `bsp_hw_init(&usb)` 的 `.winusb` 字段控制。下面的调用只启用一个 CDC 端口。
 
@@ -80,7 +80,7 @@ C 和 C++ 调用者都必须传入配置对象的地址。传入全零配置可�
 
 ## 在串口或 USB CDC 上查看告警
 
-默认固件将 `WARNING` 和 `ERROR` 写入板载 Flash。要同时查看实时输出，在 `app_entrance()` 中的 `ins::init()` 之前加上下面这行。添加 Bridge 后，示例应用的 VOFA 或 CDC 版 Bridge 会占用 CDC 0，调试时先停用该端口上的业务或另选空闲端口。使用硬件串口时，把两个示例中的 `E_USB_CDC_0` 都换成 `E_UART_1`。[应用入口](../app/main/main.cc)
+默认固件将 `WARNING` 和 `ERROR` 写入板载 Flash。要同时查看实时输出，在 `app_entrance()` 中的 `ins::init()` 之前加上下面这行。使用 CDC 版 Bridge 时，CDC 0 已被占用，调试请另选空闲端口。使用硬件串口时，把两个示例中的 `E_USB_CDC_0` 都换成 `E_UART_1`。[应用入口](../app/main/main.cc)
 
 ```cpp
 logger::init(E_USB_CDC_0, logger::INFO);
