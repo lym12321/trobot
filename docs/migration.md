@@ -10,7 +10,7 @@ git submodule update --init --recursive
 
 ## 板级初始化
 
-将 `bsp_hw_init()` 改为 `bsp_hw_init(&usb)`。沿用[应用入口](../app/main/main.cc)的配置时，普通启动默认启用一个 CDC 串口和 WinUSB。要关闭 USB，传入全零的 `bsp_usb_config_t`。[选择 USB 接口](board-debug.md#选择-usb-接口)
+将 `bsp_hw_init()` 改为 `bsp_hw_init(&usb)`，原来的 `usb.cdc0_name` 改为 `usb.cdc_name[0]`。普通启动默认启用一个 CDC 串口，添加 Bridge 后默认同时启用 WinUSB。要关闭 USB，传入全零的 `bsp_usb_config_t`。[选择 USB 接口](board-debug.md#选择-usb-接口)
 
 `bsp_flash_init()` 的成功返回值从 `1` 改为 `BSP_STATUS_OK`（`0`）。将 `if (!bsp_flash_init())` 改为 `if (bsp_flash_init() != BSP_STATUS_OK)`。返回值只反映参数区状态，写日志前另用 `bsp_flash_log_status() == BSP_STATUS_OK` 检查日志区。
 

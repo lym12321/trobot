@@ -17,7 +17,6 @@
 enum { USB_BUS_ID = 0, USB_PACKET_SIZE = 64 };
 enum { USB_RX_FIFO_WORDS = 5 + 8 + USB_PACKET_SIZE / 4 + 1 + 2 * 8 + 1 };
 
-enum { CDC_CAPACITY = USB_CDC_COUNT > 0 ? USB_CDC_COUNT : 1 };
 static bsp_usb_config_t active;
 static bool initialized;
 static char serial_number[16];
@@ -115,7 +114,7 @@ typedef struct {
     uint32_t session;
 } cdc_channel_t;
 
-static cdc_channel_t cdc_channels[CDC_CAPACITY];
+static cdc_channel_t cdc_channels[BSP_USB_CDC_CAPACITY];
 
 static void cdc_reset(cdc_channel_t *channel) {
     bsp_frame_ring_reset(&channel->tx_queue);
@@ -506,6 +505,7 @@ static const uint8_t *config_descriptor_callback(uint8_t speed);
 static const char *string_descriptor_callback(uint8_t speed, uint8_t index);
 
 enum { WINUSB_DESCRIPTOR_LEN = USB_SIZEOF_INTERFACE_DESC + 2 * USB_SIZEOF_ENDPOINT_DESC };
+enum { WINUSB_STRING = 4, CDC_STRING_BASE = 5 };
 static const uint8_t vendor_code = 0x17;
 static const uint8_t win_function[] = {
     USB_MSOSV2_COMP_ID_FUNCTION_WINUSB_MULTI_DESCRIPTOR_INIT(0)
@@ -525,7 +525,7 @@ static const struct usb_bos_descriptor bos_descriptor = {
 static uint8_t device_descriptor[] = {
     USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0, 0, 0, 0x0304, 0x2333, 0x0101, 1)
 };
-static uint8_t config_descriptor[USB_SIZEOF_CONFIG_DESC + CDC_CAPACITY * CDC_ACM_DESCRIPTOR_LEN +
+static uint8_t config_descriptor[USB_SIZEOF_CONFIG_DESC + BSP_USB_CDC_CAPACITY * CDC_ACM_DESCRIPTOR_LEN +
                                  WINUSB_DESCRIPTOR_LEN + MSC_DESCRIPTOR_LEN + 1];
 
 static void make_descriptors(void) {
@@ -539,14 +539,14 @@ static void make_descriptors(void) {
     for (uint8_t i = 0; i < active.cdc_count; i++) {
         const uint8_t cdc[] = {
             CDC_ACM_DESCRIPTOR_INIT(2 * i, CDC_INT_EP(i), CDC_OUT_EP(i), CDC_IN_EP(i), USB_PACKET_SIZE,
-                                    i == 0 && active.cdc0_name ? 6 : 5)
+                                    CDC_STRING_BASE + i)
         };
         memcpy(p, cdc, sizeof(cdc));
         p += sizeof(cdc);
     }
     if (active.winusb) {
         const uint8_t win[] = {
-            USB_INTERFACE_DESCRIPTOR_INIT(2 * active.cdc_count, 0, 2, 0xFF, 0, 0, 4),
+            USB_INTERFACE_DESCRIPTOR_INIT(2 * active.cdc_count, 0, 2, 0xFF, 0, 0, WINUSB_STRING),
             USB_ENDPOINT_DESCRIPTOR_INIT(win_out, USB_ENDPOINT_TYPE_BULK, USB_PACKET_SIZE, 0),
             USB_ENDPOINT_DESCRIPTOR_INIT(win_in, USB_ENDPOINT_TYPE_BULK, USB_PACKET_SIZE, 0)
         };
@@ -601,12 +601,13 @@ static const char *string_descriptor_callback(uint8_t speed, uint8_t index) {
         case 1: return "RoboMaster 304";
         case 2: return "trobot";
         case 3: return serial_number;
-        case 4:
+        case WINUSB_STRING:
             if (!active.winusb) return NULL;
             return active.winusb_name ? active.winusb_name : "trobot winusb";
-        case 5: return "trobot cdc";
-        case 6: return active.cdc0_name;
-        default: return NULL;
+        default:
+            index -= CDC_STRING_BASE;
+            if (index >= active.cdc_count) return NULL;
+            return active.cdc_name[index] ? active.cdc_name[index] : "trobot cdc";
     }
 }
 
@@ -635,13 +636,15 @@ static int win_request(uint8_t busid, struct usb_setup_packet *setup, uint8_t **
 }
 
 bsp_status_t bsp_usb_init(const bsp_usb_config_t *config) {
-    if (config == NULL || config->cdc_count > CDC_CAPACITY ||
+    if (config == NULL || config->cdc_count > BSP_USB_CDC_CAPACITY ||
         (config->disk && (!config->disk->read || !config->disk->block_count))) return BSP_STATUS_ERROR;
     if (initialized) {
-        return config->cdc_count == active.cdc_count && config->winusb == active.winusb &&
-               config->disk == active.disk && config->winusb_name == active.winusb_name &&
-               config->cdc0_name == active.cdc0_name
-            ? BSP_STATUS_OK : BSP_STATUS_BUSY;
+        if (config->cdc_count != active.cdc_count || config->winusb != active.winusb ||
+            config->disk != active.disk || config->winusb_name != active.winusb_name) return BSP_STATUS_BUSY;
+        for (uint8_t i = 0; i < active.cdc_count; ++i) {
+            if (config->cdc_name[i] != active.cdc_name[i]) return BSP_STATUS_BUSY;
+        }
+        return BSP_STATUS_OK;
     }
     if (!config->disk && (config->cdc_count || config->winusb)) {
         const bsp_status_t status = bsp_recovery_init();
@@ -729,7 +732,7 @@ uint8_t bsp_usb_cdc_count(void) {
 }
 
 uint32_t bsp_cdc_session(uint8_t index) {
-    if (index >= CDC_CAPACITY) return 0;
+    if (index >= BSP_USB_CDC_CAPACITY) return 0;
     const unsigned long state = bsp_sys_enter_critical();
     const uint32_t session = cdc_channels[index].session;
     bsp_sys_exit_critical(state);
@@ -737,7 +740,7 @@ uint32_t bsp_cdc_session(uint8_t index) {
 }
 
 bsp_status_t bsp_cdc_send(uint8_t index, const uint8_t *data, size_t len) {
-    if (index >= CDC_CAPACITY || data == NULL || len == 0 || len > BSP_SERIAL_BUFFER_SIZE) {
+    if (index >= BSP_USB_CDC_CAPACITY || data == NULL || len == 0 || len > BSP_SERIAL_BUFFER_SIZE) {
         return BSP_STATUS_ERROR;
     }
     cdc_channel_t *const channel = &cdc_channels[index];
@@ -759,7 +762,7 @@ bsp_status_t bsp_cdc_send(uint8_t index, const uint8_t *data, size_t len) {
 }
 
 bsp_status_t bsp_cdc_set_callback(uint8_t index, bsp_serial_callback_t callback) {
-    if (index >= CDC_CAPACITY || callback == NULL) return BSP_STATUS_ERROR;
+    if (index >= BSP_USB_CDC_CAPACITY || callback == NULL) return BSP_STATUS_ERROR;
     const unsigned long state = bsp_sys_enter_critical();
     if (cdc_channels[index].callback != NULL) {
         bsp_sys_exit_critical(state);
@@ -771,7 +774,7 @@ bsp_status_t bsp_cdc_set_callback(uint8_t index, bsp_serial_callback_t callback)
 }
 
 void bsp_usb_cdc_set_tx_callback(uint8_t index, bsp_usb_tx_callback_t callback) {
-    if (index >= CDC_CAPACITY) return;
+    if (index >= BSP_USB_CDC_CAPACITY) return;
     const unsigned long state = bsp_sys_enter_critical();
     cdc_channels[index].tx_callback = callback;
     bsp_sys_exit_critical(state);

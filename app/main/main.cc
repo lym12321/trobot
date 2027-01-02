@@ -2,10 +2,7 @@
 // Created by fish on 2025/9/13.
 //
 
-#ifdef TROBOT_BRIDGE
-#include "bridge/serial.h"
-#include "bridge/usb.h"
-#endif
+#include "ports.h"
 #include "bsp/bsp.h"
 #include "bsp/imu.h"
 #include "bsp/led.h"
@@ -45,15 +42,7 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
             }
         }
     }
-    bsp_usb_config_t usb{};
-    usb.cdc_count = BSP_USB_CDC_COUNT;
-#if defined(TROBOT_BRIDGE_PORT_USB)
-    usb.winusb = true;
-    usb.winusb_name = "trobot bridge";
-#elif defined(TROBOT_BRIDGE_PORT_CDC)
-    usb.cdc0_name = "trobot bridge";
-#endif
-    uint32_t hw_failed = bsp_hw_init(&usb);
+    uint32_t hw_failed = bsp_hw_init(&app::usb);
 
     if ((hw_failed & BSP_HW_IMU) != 0) {
         for (uint32_t attempt = 0; attempt < imu_retry_limit; ++attempt) {
@@ -88,13 +77,7 @@ extern "C" [[noreturn]] void app_entrance(void *args) {
     // ins::register_terminal_commands();
     // music::register_terminal_commands();
 
-#if defined(TROBOT_BRIDGE_PORT_USB)
-    BSP_ASSERT(bridge::init("board", bridge::usb));
-#elif defined(TROBOT_BRIDGE_PORT_CDC)
-    BSP_ASSERT(bridge::init("board", bridge::serial(E_USB_CDC_0)));
-#elif defined(TROBOT_BRIDGE_PORT_UART7)
-    BSP_ASSERT(bridge::init("board", bridge::serial(E_UART_7)));
-#endif
+    app::init_bridge();
 
     while (!ins::ready()) {
         if (ins::calibration_status().state == ins::calibration_state_e::FAILED) {

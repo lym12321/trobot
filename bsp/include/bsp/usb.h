@@ -7,6 +7,7 @@
 #include "bsp/serial.h"
 
 #define BSP_USB_CDC_COUNT USB_CDC_COUNT
+#define BSP_USB_CDC_CAPACITY (BSP_USB_CDC_COUNT > 0 ? BSP_USB_CDC_COUNT : 1)
 #define BSP_USB_CDC_BUFFER_SIZE BSP_SERIAL_BUFFER_SIZE
 #define BSP_USB_WINUSB_REQUEST_SIZE 64U
 #define BSP_USB_WINUSB_RESPONSE_SIZE 16384U
@@ -35,7 +36,7 @@ typedef struct {
     const bsp_usb_disk_t *disk;
     /* Optional ASCII interface names. Strings must outlive USB. */
     const char *winusb_name;
-    const char *cdc0_name;
+    const char *cdc_name[BSP_USB_CDC_CAPACITY];
 } bsp_usb_config_t;
 
 /* A zeroed config leaves USB disconnected.

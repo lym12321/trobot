@@ -56,7 +56,7 @@ detach
 
 普通启动默认启用一个 CDC 端口。添加 [Bridge 组件](../readme.md#可选组件) 后，默认再启用 WinUSB，通过 USB Bulk 通信。CMake 选项 `TROBOT_BRIDGE_PORT` 可设为 `USB`、`CDC`（CDC 0）或 `UART7`。后两种配置只启用指定数量的 CDC。只有承载 Bridge 的 USB 接口使用 `trobot bridge` 标识，Linux 上的 `trobotd` 由此自动挂载。
 
-CMake 选项 `TROBOT_USB_CDC_COUNT` 指定普通启动的 CDC 端口数（0 到 3，默认 1）。WinUSB 由传给 `bsp_hw_init(&usb)` 的 `.winusb` 字段控制。下面的调用只启用一个 CDC 端口。
+CMake 选项 `TROBOT_USB_CDC_COUNT` 指定普通启动的 CDC 端口数（0 到 3，默认 1）。[端口配置](../app/main/ports.h) 中的 `.winusb` 控制 WinUSB，`.cdc_name[i]` 指定第 i 路 CDC 的接口名，默认是 `trobot cdc`。下面的调用只启用一个 CDC 端口。
 
 ```cpp
 bsp_usb_config_t usb{};
